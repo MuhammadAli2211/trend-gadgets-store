@@ -11,6 +11,7 @@ const Schedule = require("../models/Schedule");
 const Content = require("../models/Content");
 const Product = require("../models/Product");
 const SocialAccount = require("../models/SocialAccount");
+const PublishingLedger = require("../models/PublishingLedger");
 const {
   clearHistoricalAutomaticPublishRecords,
   resetAutomaticQueueOnce,
@@ -1841,6 +1842,26 @@ const processSchedule =
         // Automatic product posts are one-time publications. If this content has
         // already been confirmed on a platform, do not publish it again even if
         // a duplicate schedule record or queue rebuild makes it due.
+        let ledgerEntry = null;
+        if (lockedSchedule.autoManaged) {
+          const ledgerKey = content._id.toString() + ":" + platform;
+          ledgerEntry = await PublishingLedger.findOne({ contentId: content._id, platform });
+          if (ledgerEntry) {
+            console.warn("Publishing Ledger blocked repeat attempt for " + platform + " (" + ledgerEntry.status + ").");
+            if (ledgerEntry.status === "confirmed") {
+              await savePlatformResult({ platform, postId: ledgerEntry.postId || "", publishedUrl: ledgerEntry.publishedUrl || "", publishedAt: ledgerEntry.confirmedAt, attemptedAt: new Date(), attempting: false, deletedPreviousPost: false, deleteMessage: "Publishing Ledger blocked duplicate publication.", success: true, error: "" });
+            } else {
+              await savePlatformResult({ platform, postId: ledgerEntry.postId || "", publishedUrl: ledgerEntry.publishedUrl || "", publishedAt: ledgerEntry.confirmedAt, attemptedAt: new Date(), attempting: false, deletedPreviousPost: false, deleteMessage: "An earlier publish attempt is unconfirmed. Verify the platform before retrying.", success: false, manualRequired: true, error: "Unconfirmed prior publish attempt; manual verification is required." });
+            }
+            continue;
+          }
+          try {
+            ledgerEntry = await PublishingLedger.create({ key: ledgerKey, contentId: content._id, productId: content.product, platform, status: "publishing", startedAt: new Date() });
+          } catch (claimError) {
+            if (claimError && claimError.code === 11000) { console.warn("Ledger claim already exists; skipped " + platform); continue; }
+            throw claimError;
+          }
+        }
         const previouslyPublished = lockedSchedule.autoManaged
           ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
           : null;
@@ -1961,6 +1982,11 @@ const processSchedule =
           result.attemptedAt = new Date();
 
           await savePlatformResult(result);
+          if (ledgerEntry) {
+            await PublishingLedger.findByIdAndUpdate(ledgerEntry._id, {
+              $set: { status: "confirmed", postId: result.postId, publishedUrl: result.publishedUrl, confirmedAt: result.publishedAt, lastError: "" },
+            });
+          }
 
           content.status = "published";
           content.publishedPosts = Array.isArray(content.publishedPosts) ? content.publishedPosts : [];
@@ -1982,6 +2008,11 @@ const processSchedule =
             `${platform} publish failed:`,
             platformError.message
           );
+          if (ledgerEntry) {
+            await PublishingLedger.findByIdAndUpdate(ledgerEntry._id, {
+              $set: { status: "uncertain", lastError: platformError.message || "Publish outcome was not confirmed." },
+            }).catch((ledgerSaveError) => console.error("Could not mark ledger attempt uncertain:", ledgerSaveError.message));
+          }
 
           await savePlatformResult({
             platform,
