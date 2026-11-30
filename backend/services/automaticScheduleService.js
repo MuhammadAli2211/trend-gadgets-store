@@ -52,7 +52,7 @@ const clearHistoricalAutomaticPublishRecords = async () => {
   });
   const migrationId = "clear-automatic-publish-history-2026-11-04-v2";
   let migration = await migrations.findOne({ _id: migrationId });
-  if (migration?.completedAt) return { alreadyCompleted: true, schedules: 0, contents: 0 };
+  if (migration?.completedAt) return { alreadyCompleted: true, schedules: 0, contents: 0, ledgerEntriesSeeded: 0 };
 
   const cutoff = migration?.cutoffAt || previousMigration?.cutoffAt || new Date();
   if (!migration) {
@@ -61,6 +61,55 @@ const clearHistoricalAutomaticPublishRecords = async () => {
     } catch (error) {
       if (error.code !== 11000) throw error;
       migration = await migrations.findOne({ _id: migrationId });
+    }
+  }
+
+  // Preserve the old successful-post history in the durable ledger BEFORE
+  // the legacy cleanup below removes historical fields. This prevents the
+  // queue rebuild from re-publishing products that were already posted.
+  const historicalSchedules = await Schedule.find({ autoManaged: true }).select("content publishedPosts");
+  const historicalContents = await Content.find({ generatedAutomatically: true }).select("_id product publishedPosts");
+  let ledgerEntriesSeeded = 0;
+  const seedConfirmedPost = async ({ contentId, productId, platform, post }) => {
+    if (!contentId || !post?.postId || !["facebook", "instagram"].includes(platform)) return;
+    const publishedAt = post.publishedAt ? new Date(post.publishedAt) : new Date();
+    const seeded = await mongoose.connection.collection("publishingledgers").updateOne(
+      { contentId: new mongoose.Types.ObjectId(String(contentId)), platform },
+      { $setOnInsert: {
+        key: String(contentId) + ":" + platform,
+        contentId: new mongoose.Types.ObjectId(String(contentId)),
+        productId: productId ? new mongoose.Types.ObjectId(String(productId)) : null,
+        platform,
+        status: "confirmed",
+        postId: String(post.postId),
+        publishedUrl: post.publishedUrl || "",
+        startedAt: publishedAt,
+        confirmedAt: publishedAt,
+        lastError: "",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } },
+      { upsert: true }
+    );
+    if (seeded.upsertedCount) ledgerEntriesSeeded += 1;
+  };
+  for (const schedule of historicalSchedules) {
+    for (const post of schedule.publishedPosts || []) {
+      if (post.success) await seedConfirmedPost({
+        contentId: schedule.content,
+        platform: post.platform,
+        post,
+      });
+    }
+  }
+  for (const content of historicalContents) {
+    for (const post of content.publishedPosts || []) {
+      await seedConfirmedPost({
+        contentId: content._id,
+        productId: content.product,
+        platform: post.platform,
+        post,
+      });
     }
   }
 
@@ -148,7 +197,7 @@ const clearHistoricalAutomaticPublishRecords = async () => {
     { _id: migrationId },
     { $set: { cutoffAt: cutoff, completedAt: new Date(), schedulesCleared, contentsCleared } }
   );
-  return { alreadyCompleted: false, schedules: schedulesCleared, contents: contentsCleared };
+  return { alreadyCompleted: false, schedules: schedulesCleared, contents: contentsCleared, ledgerEntriesSeeded };
 };
 
 const ensureAutomaticSchedules = async () => {
