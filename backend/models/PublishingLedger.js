@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 
 const publishingLedgerSchema = new mongoose.Schema(
   {
-    key: { type: String, required: true, unique: true },
+    key: { type: String, required: true },
     contentId: { type: mongoose.Schema.Types.ObjectId, ref: "Content", required: true },
     productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", default: null },
     platform: { type: String, enum: ["facebook", "instagram"], required: true },
