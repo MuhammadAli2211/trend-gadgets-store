@@ -1843,6 +1843,44 @@ const processSchedule =
         // already been confirmed on a platform, do not publish it again even if
         // a duplicate schedule record or queue rebuild makes it due.
         let ledgerEntry = null;
+        const previouslyPublished = lockedSchedule.autoManaged
+          ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
+          : null;
+
+        // Backfill legacy success BEFORE claiming a new attempt. This is
+        // essential for existing products whose posts pre-date the ledger.
+        if (previouslyPublished && lockedSchedule.autoManaged) {
+          ledgerEntry = await PublishingLedger.findOneAndUpdate(
+            { contentId: content._id, platform },
+            { $setOnInsert: {
+              key: content._id.toString() + ":" + platform,
+              contentId: content._id,
+              productId: content.product || null,
+              platform,
+              status: "confirmed",
+              postId: previouslyPublished.postId,
+              publishedUrl: previouslyPublished.publishedUrl || "",
+              startedAt: previouslyPublished.publishedAt,
+              confirmedAt: previouslyPublished.publishedAt,
+              lastError: "",
+            } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+          await savePlatformResult({
+            platform,
+            postId: previouslyPublished.postId,
+            publishedUrl: previouslyPublished.publishedUrl || "",
+            publishedAt: previouslyPublished.publishedAt,
+            attemptedAt: new Date(),
+            attempting: false,
+            deletedPreviousPost: false,
+            deleteMessage: "Legacy publishing history synchronized; duplicate publication prevented.",
+            success: true,
+            error: "",
+          });
+          continue;
+        }
+
         if (lockedSchedule.autoManaged) {
           const ledgerKey = content._id.toString() + ":" + platform;
           ledgerEntry = await PublishingLedger.findOne({ contentId: content._id, platform });
@@ -1858,28 +1896,28 @@ const processSchedule =
           try {
             ledgerEntry = await PublishingLedger.create({ key: ledgerKey, contentId: content._id, productId: content.product, platform, status: "publishing", startedAt: new Date() });
           } catch (claimError) {
-            if (claimError && claimError.code === 11000) { console.warn("Ledger claim already exists; skipped " + platform); continue; }
+            if (claimError?.code === 11000) {
+              const existingLedger = await PublishingLedger.findOne({ contentId: content._id, platform });
+              const confirmed = existingLedger?.status === "confirmed";
+              await savePlatformResult({
+                platform,
+                postId: existingLedger?.postId || "",
+                publishedUrl: existingLedger?.publishedUrl || "",
+                publishedAt: existingLedger?.confirmedAt || null,
+                attemptedAt: new Date(),
+                attempting: false,
+                deletedPreviousPost: false,
+                deleteMessage: confirmed
+                  ? "Another worker already confirmed this publication."
+                  : "Another worker owns this publishing claim; verify before retrying.",
+                success: confirmed,
+                manualRequired: !confirmed,
+                error: confirmed ? "" : "Concurrent publishing claim exists and is not confirmed.",
+              });
+              continue;
+            }
             throw claimError;
           }
-        }
-        const previouslyPublished = lockedSchedule.autoManaged
-          ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
-          : null;
-        if (previouslyPublished) {
-          console.warn("Duplicate automatic post prevented for content " + content._id + " on " + platform + ".");
-          await savePlatformResult({
-            platform,
-            postId: previouslyPublished.postId,
-            publishedUrl: previouslyPublished.publishedUrl || "",
-            publishedAt: previouslyPublished.publishedAt,
-            attemptedAt: new Date(),
-            attempting: false,
-            deletedPreviousPost: false,
-            deleteMessage: "Duplicate publication prevented; this content was already published on this platform.",
-            success: true,
-            error: "",
-          });
-          continue;
         }
 
         try {
