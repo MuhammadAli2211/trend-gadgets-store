@@ -1865,7 +1865,7 @@ const processSchedule =
         if (previouslyPublished && lockedSchedule.autoManaged) {
           ledgerEntry = await PublishingLedger.findOneAndUpdate(
             { contentId: content._id, platform },
-            { $setOnInsert: {
+            { $set: {
               key: content._id.toString() + ":" + platform,
               contentId: content._id,
               productId: content.product || null,
