@@ -1838,6 +1838,29 @@ const processSchedule =
           continue;
         }
 
+        // Automatic product posts are one-time publications. If this content has
+        // already been confirmed on a platform, do not publish it again even if
+        // a duplicate schedule record or queue rebuild makes it due.
+        const previouslyPublished = lockedSchedule.autoManaged
+          ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
+          : null;
+        if (previouslyPublished) {
+          console.warn("Duplicate automatic post prevented for content " + content._id + " on " + platform + ".");
+          await savePlatformResult({
+            platform,
+            postId: previouslyPublished.postId,
+            publishedUrl: previouslyPublished.publishedUrl || "",
+            publishedAt: previouslyPublished.publishedAt,
+            attemptedAt: new Date(),
+            attempting: false,
+            deletedPreviousPost: false,
+            deleteMessage: "Duplicate publication prevented; this content was already published on this platform.",
+            success: true,
+            error: "",
+          });
+          continue;
+        }
+
         try {
           // Try to delete the previous post first. If Meta refuses deletion,
           // retain its ID for later cleanup but do not let cleanup block new reach.
