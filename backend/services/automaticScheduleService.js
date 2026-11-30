@@ -78,7 +78,7 @@ const clearHistoricalAutomaticPublishRecords = async () => {
     const publishedAt = post.publishedAt ? new Date(post.publishedAt) : new Date();
     const seeded = await mongoose.connection.collection("publishingledgers").updateOne(
       { contentId: new mongoose.Types.ObjectId(String(contentId)), platform },
-      { $setOnInsert: {
+      { $set: {
         key: String(contentId) + ":" + platform,
         contentId: new mongoose.Types.ObjectId(String(contentId)),
         productId: productId ? new mongoose.Types.ObjectId(String(productId)) : null,
