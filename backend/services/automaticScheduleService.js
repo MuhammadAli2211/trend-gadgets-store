@@ -2,6 +2,7 @@ const Product = require("../models/Product");
 const Content = require("../models/Content");
 const Schedule = require("../models/Schedule");
 const SocialAccount = require("../models/SocialAccount");
+const PublishingLedger = require("../models/PublishingLedger");
 const { getProductVideoAsset } = require("../utils/productVideo");
 const { createProductSocialCaption } = require("../utils/socialCaption");
 const mongoose = require("mongoose");
@@ -46,6 +47,8 @@ const findNextFreePostingSlot = (notBefore, occupiedTimes) => {
 };
 
 const clearHistoricalAutomaticPublishRecords = async () => {
+  // Fail closed unless MongoDB enforces the unique content/platform claim.
+  await PublishingLedger.createIndexes();
   const migrations = mongoose.connection.collection("system_migrations");
   const previousMigration = await migrations.findOne({
     _id: "clear-automatic-publish-history-2026-11-04",
