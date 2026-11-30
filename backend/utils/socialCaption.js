@@ -22,6 +22,10 @@ const appendProductHashtags = (caption, product, siteUrl = process.env.FRONTEND_
     .join("\n")
     .trim()
     .slice(0, 1200);
+  const productName = String(product?.name || "").trim();
+  const captionWithName = productName && !cleanCaption.toLowerCase().includes(productName.toLowerCase())
+    ? [productName, cleanCaption].filter(Boolean).join("\n\n")
+    : cleanCaption;
 
   const configuredSiteUrl = String(siteUrl || "").trim().replace(/\/+$/, "");
   const cleanSiteUrl = /^https:\/\//i.test(configuredSiteUrl)
@@ -42,7 +46,7 @@ const appendProductHashtags = (caption, product, siteUrl = process.env.FRONTEND_
 
   // Required post order: name, price, description, WhatsApp link, product link.
   const sections = [
-    cleanCaption,
+    captionWithName,
     priceLine,
     whatsappUrl ? `WhatsApp: ${whatsappUrl}` : "",
     productUrl ? `Product: ${productUrl}` : "",
