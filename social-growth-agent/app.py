@@ -317,6 +317,7 @@ def dashboard():
     This tool suggests audiences and scores manually supplied public group/Page links.
     It does not scrape Facebook, send friend requests, mass-follow, DM, or auto-post to groups.</div>
     <h2>1. Cart2Door product connection</h2>
+    <form class='sync' method='get' action='/diagnostics/catalog'><button type='submit'>Test live API connection</button></form>
     <form class='sync' method='post' action='/sync-products'><button type='submit'>Sync products from Cart2Door</button></form>
     <p class='muted'>Synced products: {len(products)} · Store API: {esc(API_BASE)}</p>
     <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Link</th></tr></thead><tbody>{product_rows}</tbody></table>
