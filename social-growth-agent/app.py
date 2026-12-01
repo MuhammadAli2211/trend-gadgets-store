@@ -81,6 +81,14 @@ def init_db() -> None:
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS manual_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                caption TEXT NOT NULL,
+                post_url TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 action TEXT NOT NULL, details TEXT NOT NULL, created_at TEXT NOT NULL
@@ -487,6 +495,7 @@ def dashboard():
     <div class='notice'><b>Safe mode:</b> Product data is read from the public Cart2Door catalog.
     This tool suggests audiences and scores manually supplied public group/Page links.
     It does not scrape Facebook, send friend requests, mass-follow, DM, or auto-post to groups.</div>
+    <p><a href='/share-kit'>Open Manual Post Sharing Kit</a></p>
     <h2>1. Cart2Door product connection</h2>
     <form class='sync' method='get' action='/diagnostics/catalog'><button type='submit'>Test live API connection</button></form>
     <form class='sync' method='post' action='/sync-products'><button type='submit'>Sync products from Cart2Door</button></form>
@@ -513,6 +522,82 @@ def dashboard():
     <h2>Recent activity</h2><ul>{log_rows}</ul>
     </body></html>""")
 
+
+
+@app.get("/share-kit", response_class=HTMLResponse)
+def manual_share_kit():
+    """Prepare a compliant sharing pack for a post supplied manually by the owner."""
+    with db() as conn:
+        posts = conn.execute("SELECT * FROM manual_posts ORDER BY id DESC LIMIT 20").fetchall()
+    esc = lambda value: html.escape(str(value or ""), quote=True)
+    rows = "".join(
+        f"<tr><td>{p['id']}</td><td>{esc(p['caption'][:160])}</td>"
+        f"<td><a href='/share-kit/{p['id']}'>Open sharing links</a></td>"
+        f"<td>{esc(p['created_at'])}</td></tr>" for p in posts
+    ) or "<tr><td colspan='4'>No manual posts prepared yet.</td></tr>"
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width,initial-scale=1'><title>Manual post sharing</title>
+    <style>body{{font:15px Arial,sans-serif;max-width:900px;margin:30px auto;padding:0 16px;color:#17202a}}
+    textarea,input{{width:100%;box-sizing:border-box;padding:11px;margin:7px 0 14px;border:1px solid #ccd2d8;border-radius:7px}}
+    textarea{{min-height:150px}}button,a{{display:inline-block;padding:10px 14px;border-radius:6px;margin:6px 6px 6px 0}}
+    button{{background:#176b45;color:white;border:0;cursor:pointer}}a{{background:#eee;color:#17202a;text-decoration:none}}
+    table{{width:100%;border-collapse:collapse}}td,th{{padding:9px;border-bottom:1px solid #ddd;text-align:left}}</style>
+    </head><body><a href='/'>← Dashboard</a><h1>Manual post sharing kit</h1>
+    <p>Paste your own post. The agent prepares official share links and relevant group/Page search links.
+    Facebook will ask you to choose where to share; this tool does not auto-post or bypass group rules.</p>
+    <form method='post' action='/share-kit/create'>
+    <label>Post caption</label><textarea name='caption' required maxlength='5000' placeholder='Paste your complete post here'></textarea>
+    <label>Public post/product URL (optional)</label><input name='post_url' type='url' maxlength='1000' placeholder='https://...'>
+    <button type='submit'>Prepare sharing links</button></form>
+    <h2>Recent sharing packs</h2><table><thead><tr><th>ID</th><th>Caption</th><th>Links</th><th>Created</th></tr></thead><tbody>{rows}</tbody></table>
+    </body></html>""")
+
+
+@app.post("/share-kit/create")
+def create_manual_share_pack(caption: str = Form(...), post_url: str = Form("")):
+    caption = caption.strip()
+    post_url = post_url.strip()
+    if not caption or len(caption) > 5000:
+        raise HTTPException(status_code=400, detail="Caption must be between 1 and 5000 characters.")
+    if post_url:
+        parsed = urllib.parse.urlsplit(post_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise HTTPException(status_code=400, detail="Post URL must be a public HTTPS URL.")
+    with db() as conn:
+        cursor = conn.execute(
+            "INSERT INTO manual_posts(caption,post_url,created_at) VALUES(?,?,?)",
+            (caption, post_url, datetime.now(timezone.utc).isoformat()),
+        )
+        post_id = cursor.lastrowid
+    log("manual_share_pack_created", f"Prepared manual post sharing pack #{post_id}.")
+    return RedirectResponse(f"/share-kit/{post_id}", status_code=303)
+
+
+@app.get("/share-kit/{post_id}", response_class=HTMLResponse)
+def manual_share_pack(post_id: int):
+    with db() as conn:
+        post = conn.execute("SELECT * FROM manual_posts WHERE id=?", (post_id,)).fetchone()
+    if post is None:
+        raise HTTPException(status_code=404, detail="Sharing pack not found.")
+    esc = lambda value: html.escape(str(value or ""), quote=True)
+    search_text = post["caption"][:180]
+    group_query = urllib.parse.quote(search_text + " Pakistan Facebook groups")
+    page_query = urllib.parse.quote(search_text + " Pakistan Facebook pages")
+    fb_share = "https://www.facebook.com/sharer/sharer.php?" + urllib.parse.urlencode({"u": post["post_url"]}) if post["post_url"] else "https://www.facebook.com/"
+    wa_share = "https://wa.me/?text=" + urllib.parse.quote(post["caption"] + (("\\n" + post["post_url"]) if post["post_url"] else ""))
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width,initial-scale=1'><title>Sharing pack #{post_id}</title>
+    <style>body{{font:15px Arial,sans-serif;max-width:850px;margin:30px auto;padding:0 16px;color:#17202a}}
+    textarea{{width:100%;min-height:160px;padding:12px;box-sizing:border-box}}a{{display:inline-block;padding:10px 13px;margin:6px;background:#eee;color:#17202a;text-decoration:none;border-radius:6px}}
+    </style></head><body><a href='/share-kit'>← Sharing kit</a><h1>Sharing pack #{post_id}</h1>
+    <textarea readonly>{esc(post['caption'])}</textarea>
+    <p><a href='{esc(fb_share)}' target='_blank' rel='noopener'>Share on Facebook</a>
+    <a href='{esc(wa_share)}' target='_blank' rel='noopener'>Share on WhatsApp</a></p>
+    <h2>Find relevant destinations</h2>
+    <p><a href='https://www.facebook.com/search/groups/?q={group_query}' target='_blank' rel='noopener'>Search Facebook groups</a>
+    <a href='https://www.facebook.com/search/pages/?q={page_query}' target='_blank' rel='noopener'>Search Facebook Pages</a></p>
+    <p>Open each destination, check its rules, and share only where promotion is allowed. Facebook group and other-Page posting is not performed automatically.</p>
+    </body></html>""")
 
 @app.post("/prospects")
 def add_prospect(
