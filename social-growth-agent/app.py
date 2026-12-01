@@ -80,21 +80,31 @@ def log(action: str, details: str) -> None:
 
 
 def score_prospect(name: str, notes: str, kind: str) -> int:
-    text = f"{name} {notes}".lower()
+    """Heuristic relevance score only; it does not estimate audience size or guarantee reach."""
+    text = f"{name} {notes}".casefold()
     with db() as conn:
-        product_terms = []
+        product_terms: list[str] = []
         for row in conn.execute("SELECT name,category,tags FROM products"):
             product_terms.extend([row["name"], row["category"], *json.loads(row["tags"] or "[]")])
-    keywords = [*DEFAULT_KEYWORDS, *product_terms]
-    unique = {str(k).strip().lower() for k in keywords if str(k).strip()}
-    score = min(sum(8 for word in unique if len(word) > 2 and word in text), 64)
-    if kind in {"group", "community"} and any(
-        word in text for word in ("buy", "sell", "deals", "shopping", "market", "online")
-    ):
-        score += 18
-    if any(word in text for word in ("pakistan", "karachi", "lahore", "islamabad")):
-        score += 18
-    return min(score, 100)
+
+    # Count distinct meaningful matches, avoiding inflated scores from repeated words.
+    keywords = {str(k).strip().casefold() for k in [*DEFAULT_KEYWORDS, *product_terms] if str(k).strip()}
+    matched = {word for word in keywords if len(word) > 2 and word in text}
+    score = min(len(matched) * 7, 49)
+
+    if any(word in text for word in ("buy", "sell", "deals", "shopping", "marketplace", "online store")):
+        score += 15
+    if any(word in text for word in ("pakistan", "karachi", "lahore", "islamabad", "rawalpindi", "faisalabad")):
+        score += 15
+    if kind in {"group", "community"}:
+        score += 6
+    if kind == "page" and any(word in text for word in ("shop", "store", "brand", "official")):
+        score += 6
+
+    # Obvious spam / engagement-bait signals reduce priority for manual review.
+    if any(word in text for word in ("free followers", "follow for follow", "crypto giveaway", "adult content")):
+        score -= 25
+    return max(0, min(score, 100))
 
 
 def fetch_store_products() -> list[dict]:
