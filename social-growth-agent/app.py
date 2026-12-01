@@ -209,28 +209,48 @@ def dashboard():
         f"<small>{esc(i['note'])}</small></article>" for i in ideas
     ) or "<p>Sync products to generate audience ideas.</p>"
 
+    # Build practical search phrases from real catalog data. Include product names
+    # as well as category/tags so narrowly named products are not missed.
     search_queries = []
+    seen_queries = set()
     for product in products:
-        terms = [product["category"], *json.loads(product["tags"] or "[]")]
-        for term in terms:
-            term = str(term).strip()
-            if term and term.lower() not in {q.lower() for q in search_queries}:
+        raw_terms = [product["name"], product["category"], *json.loads(product["tags"] or "[]")]
+        for raw in raw_terms:
+            term = " ".join(str(raw or "").split()).strip(" -|,")
+            normalized = term.casefold()
+            if len(term) >= 3 and normalized not in seen_queries:
+                seen_queries.add(normalized)
                 search_queries.append(term)
     if not search_queries:
-        search_queries = ["online shopping", "gadgets", "mobile accessories", "home products"]
+        search_queries = ["mobile accessories", "home gadgets", "online shopping"]
+
     audience_search_rows = []
-    for term in search_queries[:12]:
-        phrase = f"{term} Pakistan"
-        group_q = urllib.parse.quote(f"{phrase} Facebook groups")
-        page_q = urllib.parse.quote(f"{phrase} Facebook pages")
-        google_group_q = urllib.parse.quote(f'site:facebook.com/groups "{term}" Pakistan')
-        google_page_q = urllib.parse.quote(f'site:facebook.com "{term}" Pakistan page')
+    for term in search_queries[:20]:
+        phrase = f'"{term}" Pakistan'
+        group_queries = [
+            (f'{phrase} Facebook groups', "Facebook"),
+            (f'site:facebook.com/groups {phrase}', "Google"),
+            (f'{term} buy sell community Pakistan', "Buy/Sell"),
+        ]
+        page_queries = [
+            (f'{phrase} Facebook page', "Facebook"),
+            (f'site:facebook.com {phrase} page', "Google"),
+            (f'{term} Pakistan Instagram shop', "Instagram"),
+        ]
+        group_links = " · ".join(
+            f"<a href='https://www.google.com/search?q={urllib.parse.quote(query)}' target='_blank' rel='noopener'>{label}</a>"
+            for query, label in group_queries
+        )
+        page_links = " · ".join(
+            f"<a href='https://www.google.com/search?q={urllib.parse.quote(query)}' target='_blank' rel='noopener'>{label}</a>"
+            for query, label in page_queries
+        )
+        fb_group = urllib.parse.quote(f"{term} Pakistan")
+        fb_page = urllib.parse.quote(f"{term} Pakistan")
+        group_links += f" · <a href='https://www.facebook.com/search/groups/?q={fb_group}' target='_blank' rel='noopener'>FB search</a>"
+        page_links += f" · <a href='https://www.facebook.com/search/pages/?q={fb_page}' target='_blank' rel='noopener'>FB search</a>"
         audience_search_rows.append(
-            f"<tr><td>{esc(term)}</td>"
-            f"<td><a href='https://www.facebook.com/search/groups/?q={group_q}' target='_blank' rel='noopener'>Facebook groups</a> · "
-            f"<a href='https://www.google.com/search?q={google_group_q}' target='_blank' rel='noopener'>Web search</a></td>"
-            f"<td><a href='https://www.facebook.com/search/pages/?q={page_q}' target='_blank' rel='noopener'>Facebook Pages</a> · "
-            f"<a href='https://www.google.com/search?q={google_page_q}' target='_blank' rel='noopener'>Web search</a></td></tr>"
+            f"<tr><td>{esc(term)}</td><td>{group_links}</td><td>{page_links}</td></tr>"
         )
     audience_search_html = "".join(audience_search_rows)
 
