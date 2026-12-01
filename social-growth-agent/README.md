@@ -3,7 +3,10 @@
 A separate, opt-in growth workspace for Cart2Door. This folder does not modify the existing storefront, backend, scheduler, or Meta publishing code. It reads active product details from Cart2Door's existing public catalog API.
 
 ## What this MVP does
-- Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.\n- Creates product-based audience hypotheses and search keywords.\n- Generates Facebook and web search links for relevant public groups and Pages using synced product categories and tags.\n- Scores manually added public group/Page opportunities against the synced catalog and notes.
+- Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.
+- Creates product-based audience hypotheses and search keywords.
+- Generates Facebook and web search links for relevant public groups and Pages using synced product categories and tags.
+- Scores manually added public group/Page opportunities against the synced catalog and notes.
 - Keeps a local SQLite prospect/research log.
 - Keeps a review queue for public group/Page prospects.
 - Requires an explicit human approval step before any publishing integration is enabled.
@@ -19,7 +22,7 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 cd social-growth-agent
 python -m venv .venv
 # Windows:
-.venv\\Scripts\\activate
+.venv\Scripts\activate
 # macOS/Linux:
 # source .venv/bin/activate
 pip install -r requirements.txt
