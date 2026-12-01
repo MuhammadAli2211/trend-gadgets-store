@@ -5,12 +5,12 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 ## What this MVP does
 - Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.
 - Creates product-based audience hypotheses and search keywords.
-- Generates Facebook and web search links for relevant public groups and Pages using synced product categories and tags.
-- Scores manually added public group/Page opportunities against the synced catalog and notes.
+- Generates Facebook and web search links from product names, categories, and tags, including Pakistan-focused search phrases.
+- Scores manually added public group/Page opportunities using product relevance, Pakistan/local-shopping signals, and basic spam-signal penalties. Scores are heuristic, not verified audience metrics.
 - Keeps a local SQLite prospect/research log.
 - Keeps a review queue for public group/Page prospects.
 - Requires an explicit human approval step before any publishing integration is enabled.
-- Provides an audit log and conservative rate-limit settings.
+- Provides a local audit log for sync and review actions.
 
 ## What it deliberately does not do
 - No automated friend requests, unsolicited follows, scraping of private profiles, CAPTCHA bypass, or mass/group spam.
@@ -30,10 +30,10 @@ copy .env.example .env
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000 and click **Sync products from Cart2Door**.
+Open http://127.0.0.1:8000 and click **Sync products from Cart2Door**. The GitHub Actions workflow also runs syntax, import, and scoring unit tests.
 
 ## Configuration
-Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. No admin password or Meta token is required for the research-only MVP. Never commit real access tokens or passwords.
+Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. No admin password or Meta token is required for the research-only MVP. **Keep this service bound to localhost for personal use.** The current dashboard does not include user authentication; do not expose it directly to the public internet. If hosted remotely, put it behind a trusted authentication layer and HTTPS. Never commit real access tokens or passwords.
 
 ## Next integration steps
 1. Define the Cart2Door audience keywords and Pakistan-focused categories.
