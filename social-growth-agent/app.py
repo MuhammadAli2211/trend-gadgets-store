@@ -209,6 +209,31 @@ def dashboard():
         f"<small>{esc(i['note'])}</small></article>" for i in ideas
     ) or "<p>Sync products to generate audience ideas.</p>"
 
+    search_queries = []
+    for product in products:
+        terms = [product["category"], *json.loads(product["tags"] or "[]")]
+        for term in terms:
+            term = str(term).strip()
+            if term and term.lower() not in {q.lower() for q in search_queries}:
+                search_queries.append(term)
+    if not search_queries:
+        search_queries = ["online shopping", "gadgets", "mobile accessories", "home products"]
+    audience_search_rows = []
+    for term in search_queries[:12]:
+        phrase = f"{term} Pakistan"
+        group_q = urllib.parse.quote(f"{phrase} Facebook groups")
+        page_q = urllib.parse.quote(f"{phrase} Facebook pages")
+        google_group_q = urllib.parse.quote(f'site:facebook.com/groups "{term}" Pakistan')
+        google_page_q = urllib.parse.quote(f'site:facebook.com "{term}" Pakistan page')
+        audience_search_rows.append(
+            f"<tr><td>{esc(term)}</td>"
+            f"<td><a href='https://www.facebook.com/search/groups/?q={group_q}' target='_blank' rel='noopener'>Facebook groups</a> · "
+            f"<a href='https://www.google.com/search?q={google_group_q}' target='_blank' rel='noopener'>Web search</a></td>"
+            f"<td><a href='https://www.facebook.com/search/pages/?q={page_q}' target='_blank' rel='noopener'>Facebook Pages</a> · "
+            f"<a href='https://www.google.com/search?q={google_page_q}' target='_blank' rel='noopener'>Web search</a></td></tr>"
+        )
+    audience_search_html = "".join(audience_search_rows)
+
     prospect_rows = "".join(
         f"<tr><td>{esc(p['name'])}</td><td>{esc(p['kind'])}</td>"
         f"<td><a href='{esc(p['url'])}' target='_blank' rel='noopener'>Open</a></td>"
@@ -245,7 +270,10 @@ def dashboard():
     <p class='muted'>Synced products: {len(products)} · Store API: {esc(API_BASE)}</p>
     <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Link</th></tr></thead><tbody>{product_rows}</tbody></table>
     <h2>2. Product-based audience ideas</h2>{idea_rows}
-    <h2>3. Add public groups / Pages for review</h2>
+    <h2>3. Audience Finder — search suggestions</h2>
+    <p class='muted'>Searches are generated from your synced product categories and tags. Open a search, review public group/Page rules and activity yourself, then add suitable results to the review list below. This MVP does not scrape Facebook or auto-join/share.</p>
+    <table><thead><tr><th>Product topic</th><th>Find groups</th><th>Find Pages</th></tr></thead><tbody>{audience_search_html}</tbody></table>
+    <h2>4. Add public groups / Pages for review</h2>
     <form class='add' method='post' action='/prospects'>
       <input name='name' placeholder='Group/Page name' required>
       <input name='url' type='url' placeholder='Public URL' required>
