@@ -7,6 +7,9 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.background import BackgroundScheduler
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -61,6 +64,20 @@ def init_db() -> None:
                 description TEXT DEFAULT '', price REAL NOT NULL DEFAULT 0,
                 category TEXT DEFAULT '', tags TEXT DEFAULT '[]',
                 product_url TEXT DEFAULT '', synced_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS generated_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id TEXT NOT NULL,
+                platform TEXT NOT NULL CHECK(platform IN ('facebook','instagram')),
+                run_date TEXT NOT NULL,
+                caption TEXT NOT NULL,
+                handoff_url TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ready_for_review'
+                    CHECK(status IN ('ready_for_review','sent_to_studio','dismissed')),
+                created_at TEXT NOT NULL,
+                UNIQUE(product_id, platform, run_date)
             )
         """)
         conn.execute("""
@@ -266,9 +283,60 @@ def product_ideas(products: list[sqlite3.Row]) -> list[dict]:
     return ideas
 
 
+def run_daily_automation() -> dict:
+    """Sync products and prepare one FB + IG handoff per product/day."""
+    sync_result = sync_products()
+    today = datetime.now(ZoneInfo("Asia/Karachi")).date().isoformat()
+    created = 0
+    with db() as conn:
+        products = conn.execute("SELECT * FROM products ORDER BY category,name").fetchall()
+        for product in products:
+            for platform in ("facebook", "instagram"):
+                caption = build_product_caption(product, platform)
+                handoff = build_dashboard_handoff_url(product["product_id"], caption, platform)
+                cursor = conn.execute("""
+                    INSERT OR IGNORE INTO generated_posts
+                    (product_id,platform,run_date,caption,handoff_url,status,created_at)
+                    VALUES(?,?,?,?,?,'ready_for_review',?)
+                """, (product["product_id"], platform, today, caption, handoff,
+                      datetime.now(timezone.utc).isoformat()))
+                created += cursor.rowcount
+    log("daily_automation_completed",
+        f"Synced {sync_result['synced']} products; prepared {created} new FB/IG handoffs for {today}.")
+    return {"synced_products": sync_result["synced"], "new_draft_handoffs": created, "run_date": today}
+
+
+scheduler = BackgroundScheduler(timezone=ZoneInfo("Asia/Karachi"))
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
+    if not scheduler.running:
+        scheduler.add_job(
+            run_daily_automation, trigger="cron",
+            hour=int(os.getenv("AUTOMATION_HOUR_PK", "9")),
+            minute=int(os.getenv("AUTOMATION_MINUTE_PK", "0")),
+            id="daily-product-content", replace_existing=True,
+            max_instances=1, coalesce=True,
+        )
+        scheduler.start()
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
+@app.post("/automation/run")
+def run_automation_now():
+    try:
+        run_daily_automation()
+    except RuntimeError as exc:
+        log("daily_automation_failed", str(exc))
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RedirectResponse("/", status_code=303)
 
 
 @app.get("/health")
@@ -314,6 +382,12 @@ def dashboard():
         products = conn.execute("SELECT * FROM products ORDER BY category,name").fetchall()
         prospects = conn.execute("SELECT * FROM prospects ORDER BY score DESC,id DESC").fetchall()
         logs = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8").fetchall()
+        generated_posts = conn.execute("""
+            SELECT generated_posts.*, products.name AS product_name
+            FROM generated_posts LEFT JOIN products USING(product_id)
+            WHERE generated_posts.status='ready_for_review'
+            ORDER BY generated_posts.created_at DESC LIMIT 40
+        """).fetchall()
 
     esc = lambda value: html.escape(str(value or ""), quote=True)
     product_rows = "".join(
@@ -386,6 +460,13 @@ def dashboard():
         for p in prospects
     ) or "<tr><td colspan='7'>No groups or Pages added yet. Add public URLs you find.</td></tr>"
 
+    generated_rows = "".join(
+        f"<tr><td>{esc(p['product_name'] or p['product_id'])}</td><td>{esc(p['platform'])}</td>"
+        f"<td>{esc(p['run_date'])}</td><td><a href='{esc(p['handoff_url'])}' target='_blank' rel='noopener'>Open prefilled Content Studio</a></td>"
+        f"<td>{esc(p['status'])}</td></tr>"
+        for p in generated_posts
+    ) or "<tr><td colspan='5'>No draft handoffs yet. Run automation now or wait for the daily run.</td></tr>"
+
     log_rows = "".join(
         f"<li><b>{esc(x['action'])}</b> — {esc(x['details'])} <small>{esc(x['created_at'])}</small></li>"
         for x in logs
@@ -411,11 +492,15 @@ def dashboard():
     <form class='sync' method='post' action='/sync-products'><button type='submit'>Sync products from Cart2Door</button></form>
     <p class='muted'>Synced products: {len(products)} · Store API: {esc(API_BASE)}</p>
     <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Links / content</th></tr></thead><tbody>{product_rows}</tbody></table>
-    <h2>2. Product-based audience ideas</h2>{idea_rows}
-    <h2>3. Audience Finder — search suggestions</h2>
+    <h2>2. Daily content automation</h2>
+    <p class='muted'>Runs daily at {esc(os.getenv("AUTOMATION_HOUR_PK", "9"))}:{esc(os.getenv("AUTOMATION_MINUTE_PK", "0"))} Pakistan time. Syncs products and prepares Facebook + Instagram caption handoffs.</p>
+    <form class='sync' method='post' action='/automation/run'><button type='submit'>Run automation now</button></form>
+    <table><thead><tr><th>Product</th><th>Platform</th><th>Date (PKT)</th><th>Next action</th><th>Status</th></tr></thead><tbody>{generated_rows}</tbody></table>
+    <h2>3. Product-based audience ideas</h2>{idea_rows}
+    <h2>4. Audience Finder — search suggestions</h2>
     <p class='muted'>Searches are generated from your synced product categories and tags. Open a search, review public group/Page rules and activity yourself, then add suitable results to the review list below. This MVP does not scrape Facebook or auto-join/share.</p>
     <table><thead><tr><th>Product topic</th><th>Find groups</th><th>Find Pages</th></tr></thead><tbody>{audience_search_html}</tbody></table>
-    <h2>4. Add public groups / Pages for review</h2>
+    <h2>5. Add public groups / Pages for review</h2>
     <form class='add' method='post' action='/prospects'>
       <input name='name' placeholder='Group/Page name' required>
       <input name='url' type='url' placeholder='Public URL' required>
