@@ -10,7 +10,8 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 - Scores manually added public group/Page opportunities using product relevance, Pakistan/local-shopping signals, and basic spam-signal penalties. Scores are heuristic, not verified audience metrics.
 - Accepts only HTTPS Facebook/Instagram prospect links (rejects unrelated domains, local addresses, credentials, and unusual ports).
 - Keeps a local SQLite prospect/research log.
-- Keeps a review queue for public group/Page prospects.\n- Runs daily at 09:00 Pakistan time (configurable) to sync products and prepare Facebook + Instagram caption handoffs.\n- Creates a deduplicated review queue so each product/platform pair is prepared once per day.\n- Includes a **Run automation now** control.
+- Keeps a review queue for public group/Page prospects.
+- Runs daily at 09:00 Pakistan time (configurable) to sync products and prepare Facebook + Instagram caption handoffs.\n- Creates a deduplicated review queue so each product/platform pair is prepared once per day.\n- Includes a **Run automation now** control.
 - Requires an explicit human approval step before any publishing integration is enabled.
 - Provides a local audit log for sync and review actions.
 
