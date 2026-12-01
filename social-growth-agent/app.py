@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import html
+import json
 import os
 import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,14 +19,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 load_dotenv()
 
 APP_NAME = os.getenv("APP_NAME", "Cart2Door Social Growth Agent")
+API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/api").rstrip("/")
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-
-app = FastAPI(title=APP_NAME, version="0.1.0")
+app = FastAPI(title=APP_NAME, version="0.2.0")
 
 DEFAULT_KEYWORDS = [
     "gadgets", "electronics", "mobile accessories", "online shopping",
-    "tech deals", "home gadgets", " pakistan", "karachi", "lahore",
+    "tech deals", "home gadgets", "stationery", "toys", "gifts",
+    "kitchen products", "pakistan", "karachi", "lahore",
 ]
 
 
@@ -41,45 +47,123 @@ def init_db() -> None:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS prospects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                url TEXT NOT NULL,
+                name TEXT NOT NULL, url TEXT NOT NULL,
                 kind TEXT NOT NULL CHECK(kind IN ('group','page','creator','community')),
-                notes TEXT DEFAULT '',
-                score INTEGER NOT NULL DEFAULT 0,
+                notes TEXT DEFAULT '', score INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'research'
                     CHECK(status IN ('research','review','approved','dismissed')),
                 created_at TEXT NOT NULL
             )
         """)
         conn.execute("""
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL,
-                details TEXT NOT NULL,
-                created_at TEXT NOT NULL
+            CREATE TABLE IF NOT EXISTS products (
+                product_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                description TEXT DEFAULT '', price REAL NOT NULL DEFAULT 0,
+                category TEXT DEFAULT '', tags TEXT DEFAULT '[]',
+                product_url TEXT DEFAULT '', synced_at TEXT NOT NULL
             )
         """)
-
-
-def score_prospect(name: str, notes: str, kind: str) -> int:
-    text = f"{name} {notes}".lower()
-    keywords = [word.strip() for word in DEFAULT_KEYWORDS if word.strip()]
-    score = sum(1 for word in keywords if word in text) * 12
-    if kind in {"group", "community"} and any(
-        word in text for word in ("buy", "sell", "deals", "shopping", "market")
-    ):
-        score += 15
-    if "pakistan" in text or "karachi" in text or "lahore" in text:
-        score += 15
-    return min(score, 100)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL, details TEXT NOT NULL, created_at TEXT NOT NULL
+            )
+        """)
 
 
 def log(action: str, details: str) -> None:
     with db() as conn:
         conn.execute(
-            "INSERT INTO audit_log(action, details, created_at) VALUES (?, ?, ?)",
-            (action, details, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO audit_log(action,details,created_at) VALUES(?,?,?)",
+            (action, details[:500], datetime.now(timezone.utc).isoformat()),
         )
+
+
+def score_prospect(name: str, notes: str, kind: str) -> int:
+    text = f"{name} {notes}".lower()
+    with db() as conn:
+        product_terms = []
+        for row in conn.execute("SELECT name,category,tags FROM products"):
+            product_terms.extend([row["name"], row["category"], *json.loads(row["tags"] or "[]")])
+    keywords = [*DEFAULT_KEYWORDS, *product_terms]
+    unique = {str(k).strip().lower() for k in keywords if str(k).strip()}
+    score = min(sum(8 for word in unique if len(word) > 2 and word in text), 64)
+    if kind in {"group", "community"} and any(
+        word in text for word in ("buy", "sell", "deals", "shopping", "market", "online")
+    ):
+        score += 18
+    if any(word in text for word in ("pakistan", "karachi", "lahore", "islamabad")):
+        score += 18
+    return min(score, 100)
+
+
+def fetch_store_products() -> list[dict]:
+    all_products: list[dict] = []
+    offset = 0
+    page_size = 40
+    while offset < 1000:
+        query = urllib.parse.urlencode({"limit": page_size, "offset": offset})
+        url = f"{API_BASE}/public/products?{query}"
+        request = urllib.request.Request(
+            url, headers={"Accept": "application/json", "User-Agent": "Cart2Door-Growth-Agent/0.2"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Cart2Door product API could not be reached: {exc}") from exc
+        if not payload.get("success") or not isinstance(payload.get("products"), list):
+            raise RuntimeError("Cart2Door returned an unexpected product response.")
+        batch = payload["products"]
+        all_products.extend(batch)
+        if not payload.get("hasMore") or not batch:
+            break
+        offset += len(batch)
+    return all_products
+
+
+def sync_products() -> dict:
+    products = fetch_store_products()
+    synced_at = datetime.now(timezone.utc).isoformat()
+    with db() as conn:
+        for item in products:
+            product_id = str(item.get("_id") or item.get("id") or "")
+            name = str(item.get("name") or "").strip()
+            if not product_id or not name:
+                continue
+            tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+            conn.execute("""
+                INSERT INTO products(product_id,name,description,price,category,tags,product_url,synced_at)
+                VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(product_id) DO UPDATE SET
+                  name=excluded.name, description=excluded.description,
+                  price=excluded.price, category=excluded.category,
+                  tags=excluded.tags, product_url=excluded.product_url,
+                  synced_at=excluded.synced_at
+            """, (
+                product_id, name, str(item.get("description") or "")[:4000],
+                float(item.get("price") or 0), str(item.get("category") or ""),
+                json.dumps(tags[:20]), f"{os.getenv('CART2DOOR_STORE_URL','https://trend-gadgets-storefront.vercel.app').rstrip('/')}/product/{product_id}",
+                synced_at,
+            ))
+    log("products_synced", f"Synced {len(products)} active Cart2Door products.")
+    return {"synced": len(products), "synced_at": synced_at}
+
+
+def product_ideas(products: list[sqlite3.Row]) -> list[dict]:
+    ideas = []
+    for product in products:
+        category = product["category"] or "online shopping"
+        tags = json.loads(product["tags"] or "[]")
+        terms = list(dict.fromkeys([category, *tags, *product["name"].split()]))
+        ideas.append({
+            "name": product["name"], "category": category,
+            "price": product["price"], "url": product["product_url"],
+            "keywords": terms[:8],
+            "audience": f"People interested in {category.lower()}, deals and online shopping in Pakistan",
+            "note": "Suggested audience hypothesis; not verified demographic targeting.",
+        })
+    return ideas
 
 
 @app.on_event("startup")
@@ -89,54 +173,79 @@ def startup() -> None:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "app": APP_NAME, "mode": "research-and-review-only"}
+    with db() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    return {"status": "ok", "version": "0.2.0", "synced_products": count, "mode": "research-and-review-only"}
+
+
+@app.post("/sync-products")
+def sync_products_route():
+    try:
+        result = sync_products()
+        return {"success": True, **result}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
     with db() as conn:
-        prospects = conn.execute(
-            "SELECT * FROM prospects ORDER BY score DESC, id DESC"
-        ).fetchall()
-        logs = conn.execute(
-            "SELECT * FROM audit_log ORDER BY id DESC LIMIT 8"
-        ).fetchall()
+        products = conn.execute("SELECT * FROM products ORDER BY category,name").fetchall()
+        prospects = conn.execute("SELECT * FROM prospects ORDER BY score DESC,id DESC").fetchall()
+        logs = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT 8").fetchall()
 
-    rows = "".join(
-        f"<tr><td>{p['name']}</td><td>{p['kind']}</td>"
-        f"<td><a href='{p['url']}' target='_blank' rel='noopener'>Open</a></td>"
-        f"<td>{p['score']}/100</td><td>{p['status']}</td>"
-        f"<td>{p['notes']}</td><td>"
-        f"<form method='post' action='/prospects/{p['id']}/status'>"
-        "<select name='status'><option>research</option><option>review</option>"
-        "<option>approved</option><option>dismissed</option></select>"
-        "<button>Save</button></form></td></tr>"
+    esc = lambda value: html.escape(str(value or ""), quote=True)
+    product_rows = "".join(
+        f"<tr><td>{esc(p['name'])}</td><td>{esc(p['category'])}</td>"
+        f"<td>Rs. {p['price']:,.0f}</td><td>{esc(', '.join(json.loads(p['tags'] or '[]')))}</td>"
+        f"<td><a href='{esc(p['product_url'])}' target='_blank' rel='noopener'>Open product</a></td></tr>"
+        for p in products
+    ) or "<tr><td colspan='5'>Products not synced yet. Click Sync products.</td></tr>"
+
+    ideas = product_ideas(products)
+    idea_rows = "".join(
+        f"<article class='idea'><b>{esc(i['name'])}</b> — {esc(i['audience'])}"
+        f"<p>Search topics: {esc(', '.join(i['keywords']))}</p>"
+        f"<small>{esc(i['note'])}</small></article>" for i in ideas
+    ) or "<p>Sync products to generate audience ideas.</p>"
+
+    prospect_rows = "".join(
+        f"<tr><td>{esc(p['name'])}</td><td>{esc(p['kind'])}</td>"
+        f"<td><a href='{esc(p['url'])}' target='_blank' rel='noopener'>Open</a></td>"
+        f"<td>{p['score']}/100</td><td>{esc(p['status'])}</td><td>{esc(p['notes'])}</td>"
+        f"<td><form method='post' action='/prospects/{p['id']}/status'>"
+        "<select name='status'><option value='research'>research</option>"
+        "<option value='review'>review</option><option value='approved'>approved</option>"
+        "<option value='dismissed'>dismissed</option></select><button>Save</button></form></td></tr>"
         for p in prospects
-    ) or "<tr><td colspan='7'>No research targets yet.</td></tr>"
+    ) or "<tr><td colspan='7'>No groups or Pages added yet. Add public URLs you find.</td></tr>"
 
     log_rows = "".join(
-        f"<li><b>{item['action']}</b> — {item['details']} "
-        f"<small>{item['created_at']}</small></li>" for item in logs
+        f"<li><b>{esc(x['action'])}</b> — {esc(x['details'])} <small>{esc(x['created_at'])}</small></li>"
+        for x in logs
     ) or "<li>No activity yet.</li>"
 
-    return HTMLResponse(f"""
-    <!doctype html><html><head><meta charset='utf-8'>
-    <meta name='viewport' content='width=device-width, initial-scale=1'>
-    <title>{APP_NAME}</title>
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width,initial-scale=1'><title>{esc(APP_NAME)}</title>
     <style>
-    body{{font:15px Arial,sans-serif;max-width:1100px;margin:32px auto;padding:0 16px;color:#17202a}}
-    h1{{margin-bottom:4px}} .muted{{color:#667085}} form.add{{display:grid;grid-template-columns:1fr 1fr 140px 2fr auto;gap:8px;margin:20px 0}}
-    input,select,button{{padding:10px;border:1px solid #ccd2d8;border-radius:6px}}
-    button{{cursor:pointer;background:#176b45;color:white;border:0}}
-    table{{border-collapse:collapse;width:100%;font-size:14px}} th,td{{padding:10px;border-bottom:1px solid #e5e7eb;text-align:left}}
-    .notice{{background:#fff7e6;padding:12px;border-radius:8px;margin:18px 0}}
-    @media(max-width:700px){{form.add{{grid-template-columns:1fr}} table{{display:block;overflow-x:auto}}}}
+    body{{font:15px Arial,sans-serif;max-width:1150px;margin:30px auto;padding:0 16px;color:#17202a}}
+    h1{{margin-bottom:4px}}.muted,small{{color:#667085}}.notice{{background:#fff7e6;padding:12px;border-radius:8px;margin:18px 0}}
+    form.add{{display:grid;grid-template-columns:1fr 1fr 140px 2fr auto;gap:8px;margin:16px 0}}
+    input,select,button{{padding:10px;border:1px solid #ccd2d8;border-radius:6px}}button{{cursor:pointer;background:#176b45;color:white;border:0}}
+    table{{border-collapse:collapse;width:100%;font-size:14px}}th,td{{padding:10px;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top}}
+    .idea{{padding:12px 0;border-bottom:1px solid #e5e7eb}}.sync{{margin:10px 0 20px}}
+    @media(max-width:750px){{form.add{{grid-template-columns:1fr}}table{{display:block;overflow-x:auto}}}}
     </style></head><body>
-    <h1>{APP_NAME}</h1><p class='muted'>Separate research workspace · v0.1.0</p>
-    <div class='notice'><b>Safe mode:</b> This version researches and scores prospects only.
-    It does not send friend requests, mass follows, scrape private profiles, or auto-post to groups.
-    Use only Meta-approved publishing actions and respect each community's rules.</div>
-    <h2>Add a research target</h2>
+    <h1>{esc(APP_NAME)}</h1><p class='muted'>Separate Cart2Door workspace · v0.2.0</p>
+    <div class='notice'><b>Safe mode:</b> Product data is read from the public Cart2Door catalog.
+    This tool suggests audiences and scores manually supplied public group/Page links.
+    It does not scrape Facebook, send friend requests, mass-follow, DM, or auto-post to groups.</div>
+    <h2>1. Cart2Door product connection</h2>
+    <form class='sync' method='post' action='/sync-products'><button type='submit'>Sync products from Cart2Door</button></form>
+    <p class='muted'>Synced products: {len(products)} · Store API: {esc(API_BASE)}</p>
+    <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Link</th></tr></thead><tbody>{product_rows}</tbody></table>
+    <h2>2. Product-based audience ideas</h2>{idea_rows}
+    <h2>3. Add public groups / Pages for review</h2>
     <form class='add' method='post' action='/prospects'>
       <input name='name' placeholder='Group/Page name' required>
       <input name='url' type='url' placeholder='Public URL' required>
@@ -145,18 +254,14 @@ def dashboard():
       <input name='notes' placeholder='Topics, location, activity, rules...'>
       <button type='submit'>Add & score</button>
     </form>
-    <h2>Research targets</h2>
-    <table><thead><tr><th>Name</th><th>Type</th><th>Link</th><th>Fit</th>
-    <th>Status</th><th>Notes</th><th>Review</th></tr></thead><tbody>{rows}</tbody></table>
+    <table><thead><tr><th>Name</th><th>Type</th><th>Link</th><th>Fit</th><th>Status</th><th>Notes</th><th>Review</th></tr></thead><tbody>{prospect_rows}</tbody></table>
     <h2>Recent activity</h2><ul>{log_rows}</ul>
-    </body></html>
-    """)
+    </body></html>""")
 
 
 @app.post("/prospects")
 def add_prospect(
-    name: str = Form(...),
-    url: str = Form(...),
+    name: str = Form(...), url: str = Form(...),
     kind: Literal["group", "page", "creator", "community"] = Form(...),
     notes: str = Form(""),
 ):
@@ -165,9 +270,8 @@ def add_prospect(
     score = score_prospect(name, notes, kind)
     with db() as conn:
         conn.execute(
-            """INSERT INTO prospects(name,url,kind,notes,score,status,created_at)
-               VALUES(?,?,?,?,?,'research',?)""",
-            (name.strip(), url.strip(), kind, notes.strip(), score,
+            "INSERT INTO prospects(name,url,kind,notes,score,status,created_at) VALUES(?,?,?,?,?,'research',?)",
+            (name.strip()[:180], url.strip()[:500], kind, notes.strip()[:1000], score,
              datetime.now(timezone.utc).isoformat()),
         )
     log("prospect_added", f"{kind}: {name.strip()} (fit score {score})")
