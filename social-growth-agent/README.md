@@ -8,6 +8,7 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 - Generates copy-ready Facebook and Instagram captions with product name, price, description, WhatsApp contact link, and the single product link.
 - Generates Facebook and web search links from product names, categories, and tags, including Pakistan-focused search phrases.
 - Scores manually added public group/Page opportunities using product relevance, Pakistan/local-shopping signals, and basic spam-signal penalties. Scores are heuristic, not verified audience metrics.
+- Accepts only HTTPS Facebook/Instagram prospect links (rejects unrelated domains, local addresses, credentials, and unusual ports).
 - Keeps a local SQLite prospect/research log.
 - Keeps a review queue for public group/Page prospects.
 - Requires an explicit human approval step before any publishing integration is enabled.
