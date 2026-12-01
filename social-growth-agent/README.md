@@ -1,9 +1,9 @@
 # Cart2Door Social Growth Agent
 
-A separate, opt-in growth workspace for Cart2Door. This folder does not modify the existing storefront, backend, scheduler, or Meta publishing code.
+A separate, opt-in growth workspace for Cart2Door. This folder does not modify the existing storefront, backend, scheduler, or Meta publishing code. It reads active product details from Cart2Door's existing public catalog API.
 
 ## What this MVP does
-- Scores audience/group/page opportunities from research notes and public URLs using configurable keywords.
+- Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.\n- Creates product-based audience hypotheses and search keywords.\n- Scores manually added public group/Page opportunities against the synced catalog and notes.
 - Keeps a local SQLite prospect/research log.
 - Builds a review queue for promotional content.
 - Requires an explicit human approval step before any publishing integration is enabled.
@@ -27,10 +27,10 @@ copy .env.example .env
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000
+Open http://127.0.0.1:8000 and click **Sync products from Cart2Door**.
 
 ## Configuration
-Copy `.env.example` to `.env`. No Meta token is required for the research-only MVP. Never commit real access tokens or passwords.
+Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. No admin password or Meta token is required for the research-only MVP. Never commit real access tokens or passwords.
 
 ## Next integration steps
 1. Define the Cart2Door audience keywords and Pakistan-focused categories.
