@@ -14,7 +14,6 @@ class ProductCaptionTests(unittest.TestCase):
             "product_url": "https://trend-gadgets-storefront.vercel.app/product/abc123",
         }
 
-    @patch.dict(os.environ, {"WHATSAPP_NUMBER": "923001234567"})
     def test_dashboard_handoff_url_prefills_product_caption_and_platform(self):
         from app import build_dashboard_handoff_url
         from urllib.parse import urlparse, parse_qs
@@ -35,6 +34,7 @@ class ProductCaptionTests(unittest.TestCase):
         params = parse_qs(urlparse(build_dashboard_handoff_url("abc123", "Draft", "other")).query)
         self.assertEqual(params["platform"], ["facebook"])
 
+    @patch.dict(os.environ, {"WHATSAPP_NUMBER": "923001234567"})
     def test_caption_includes_price_whatsapp_and_product_link(self):
         caption = app.build_product_caption(self.product, "facebook")
         self.assertIn("LED Desk Lamp", caption)
