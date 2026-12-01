@@ -188,6 +188,27 @@ def health():
     return {"status": "ok", "version": "0.2.0", "synced_products": count, "mode": "research-and-review-only"}
 
 
+@app.get("/diagnostics/catalog")
+def catalog_diagnostics():
+    """Read-only live connectivity check for the Cart2Door public product API."""
+    try:
+        products = fetch_store_products()
+    except RuntimeError as exc:
+        log("catalog_check_failed", str(exc))
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    sample = products[0] if products else {}
+    return {
+        "success": True,
+        "api_base": API_BASE,
+        "reachable": True,
+        "active_products_returned": len(products),
+        "sample_fields": sorted(sample.keys()),
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "note": "Read-only check; no local products were changed.",
+    }
+
+
 @app.post("/sync-products")
 def sync_products_route():
     try:
