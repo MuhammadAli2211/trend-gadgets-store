@@ -15,6 +15,26 @@ class ProductCaptionTests(unittest.TestCase):
         }
 
     @patch.dict(os.environ, {"WHATSAPP_NUMBER": "923001234567"})
+    def test_dashboard_handoff_url_prefills_product_caption_and_platform(self):
+        from app import build_dashboard_handoff_url
+        from urllib.parse import urlparse, parse_qs
+
+        url = build_dashboard_handoff_url("abc123", "A caption & details", "instagram")
+        parsed = urlparse(url)
+        params = parse_qs(parsed.query)
+        self.assertEqual(parsed.path, "/admin-dashboard/content/add")
+        self.assertEqual(params["product"], ["abc123"])
+        self.assertEqual(params["type"], ["caption"])
+        self.assertEqual(params["platform"], ["instagram"])
+        self.assertEqual(params["caption"], ["A caption & details"])
+
+    def test_dashboard_handoff_rejects_unknown_platform(self):
+        from app import build_dashboard_handoff_url
+        from urllib.parse import urlparse, parse_qs
+
+        params = parse_qs(urlparse(build_dashboard_handoff_url("abc123", "Draft", "other")).query)
+        self.assertEqual(params["platform"], ["facebook"])
+
     def test_caption_includes_price_whatsapp_and_product_link(self):
         caption = app.build_product_caption(self.product, "facebook")
         self.assertIn("LED Desk Lamp", caption)
