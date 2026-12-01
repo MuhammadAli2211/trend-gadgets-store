@@ -79,6 +79,26 @@ def log(action: str, details: str) -> None:
         )
 
 
+def is_allowed_social_url(value: str) -> bool:
+    """Allow only public HTTPS Facebook/Instagram URLs in the review queue."""
+    try:
+        parsed = urllib.parse.urlsplit(value.strip())
+        host = (parsed.hostname or "").casefold().rstrip(".")
+        return (
+            parsed.scheme.casefold() == "https"
+            and host in {
+                "facebook.com", "www.facebook.com", "m.facebook.com", "fb.com",
+                "instagram.com", "www.instagram.com",
+            }
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+            and bool(parsed.path)
+        )
+    except ValueError:
+        return False
+
+
 def score_prospect(name: str, notes: str, kind: str) -> int:
     """Heuristic relevance score only; it does not estimate audience size or guarantee reach."""
     text = f"{name} {notes}".casefold()
@@ -397,8 +417,14 @@ def add_prospect(
     kind: Literal["group", "page", "creator", "community"] = Form(...),
     notes: str = Form(""),
 ):
-    if not url.startswith(("https://", "http://")):
-        raise HTTPException(status_code=400, detail="A valid public URL is required.")
+    url = url.strip()
+    if len(name.strip()) < 2 or len(url) > 500:
+        raise HTTPException(status_code=400, detail="Enter a valid name and URL.")
+    if not is_allowed_social_url(url):
+        raise HTTPException(
+            status_code=400,
+            detail="Use a public HTTPS Facebook or Instagram URL only.",
+        )
     score = score_prospect(name, notes, kind)
     with db() as conn:
         conn.execute(
