@@ -181,7 +181,7 @@ def build_product_caption(product: sqlite3.Row, platform: str) -> str:
     if platform == "instagram":
         hashtags += " #PakistanShopping #ShopOnline"
     lines.extend(["", hashtags])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 @app.get("/content/{product_id}", response_class=HTMLResponse)
