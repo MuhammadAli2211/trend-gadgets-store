@@ -12,13 +12,14 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 - Keeps a local SQLite prospect/research log.
 - Keeps a review queue for public group/Page prospects.
 - Runs daily at 09:00 Pakistan time (configurable) to sync products and prepare Facebook + Instagram caption handoffs.\n- Creates a deduplicated review queue so each product/platform pair is prepared once per day.\n- Includes a **Run automation now** control.
+- Includes a manual post sharing kit: paste a post once, save it, and get Facebook/WhatsApp share links plus relevant group/Page search links.
 - Requires an explicit human approval step before any publishing integration is enabled.
 - Provides a local audit log for sync and review actions.
 
 ## What it deliberately does not do
 - No automated friend requests, unsolicited follows, scraping of private profiles, CAPTCHA bypass, or mass/group spam.
 - It does not pretend that a browser click is an officially supported Meta action.
-- Group/Page sharing and account actions are only possible where Meta explicitly permits them and the account has the required permissions. The initial version generates search suggestions and records reviewed opportunities; it does not automatically discover, join, publish to groups, or send requests.
+- Group/Page sharing and account actions are only possible where Meta explicitly permits them and the account has the required permissions. The agent can prepare a sharing pack for any post supplied manually, with Facebook/WhatsApp share links and group/Page search links. It does not automatically discover, join, publish to groups, publish to unrelated Pages, or send requests.
 
 ## Run locally (Python 3.10+)
 ```bash
@@ -39,7 +40,7 @@ Open http://127.0.0.1:8000, click **Test live API connection** first, then **Syn
 Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. No admin password or Meta token is required for the research-only MVP. **Keep this service bound to localhost for personal use.** The current dashboard does not include user authentication; do not expose it directly to the public internet. If hosted remotely, put it behind a trusted authentication layer and HTTPS. Never commit real access tokens or passwords.
 
 ## Publishing handoff
-The agent does not implement a second Meta OAuth flow. It hands reviewed captions to Cart2Door's existing authenticated Content Studio using a prefilled URL. The existing dashboard and backend remain responsible for authentication, draft creation, media upload, approval, scheduling, and official Meta publishing. This keeps Page tokens in the Cart2Door backend and avoids duplicate token storage. The handoff opens Content Studio with product and caption prefilled; it does not upload media or create/publish a draft by itself. You must sign in and complete the existing Cart2Door media, review, save, approval and publishing process.
+The agent does not implement a second Meta OAuth flow. It hands reviewed captions to Cart2Door's existing authenticated Content Studio using a prefilled URL. The existing dashboard and backend remain responsible for authentication, draft creation, media upload, approval, scheduling, and official Meta publishing. This keeps Page tokens in the Cart2Door backend and avoids duplicate token storage. The handoff opens Content Studio with product and caption prefilled; it does not upload media or create/publish a draft by itself. For a post you provide manually, use the **Manual Post Sharing Kit** from the dashboard to create a saved sharing pack. You must sign in and complete the existing Cart2Door media, review, save, approval and publishing process.
 
 ## Deployment
 This is a separate Python service and must run continuously on a persistent Python host for daily scheduling. If the process is stopped, the job will not run. Configure `AUTOMATION_HOUR_PK` and `AUTOMATION_MINUTE_PK` to change the Pakistan-time schedule. GitHub Pages and static hosting cannot run this backend. Do not put Meta secrets in frontend code or GitHub source.
