@@ -46,6 +46,22 @@ export default function AddContentPage() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const product = params.get("product") || "";
+    const platform = params.get("platform");
+    const caption = params.get("caption") || "";
+    const requestedPlatform = ["facebook", "instagram"].includes(platform) ? platform : "facebook";
+
+    if (product || caption || platform) {
+      setForm((current) => ({
+        ...current,
+        product,
+        type: "caption",
+        platform: requestedPlatform,
+        caption,
+      }));
+    }
+
     const timer = window.setTimeout(() => loadProducts(), 0);
     return () => window.clearTimeout(timer);
   }, []);
