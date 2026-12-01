@@ -3,16 +3,16 @@
 A separate, opt-in growth workspace for Cart2Door. This folder does not modify the existing storefront, backend, scheduler, or Meta publishing code. It reads active product details from Cart2Door's existing public catalog API.
 
 ## What this MVP does
-- Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.\n- Creates product-based audience hypotheses and search keywords.\n- Scores manually added public group/Page opportunities against the synced catalog and notes.
+- Syncs active Cart2Door products (name, price, category, tags, description) from the existing public catalog API; no admin password is needed.\n- Creates product-based audience hypotheses and search keywords.\n- Generates Facebook and web search links for relevant public groups and Pages using synced product categories and tags.\n- Scores manually added public group/Page opportunities against the synced catalog and notes.
 - Keeps a local SQLite prospect/research log.
-- Builds a review queue for promotional content.
+- Keeps a review queue for public group/Page prospects.
 - Requires an explicit human approval step before any publishing integration is enabled.
 - Provides an audit log and conservative rate-limit settings.
 
 ## What it deliberately does not do
 - No automated friend requests, unsolicited follows, scraping of private profiles, CAPTCHA bypass, or mass/group spam.
 - It does not pretend that a browser click is an officially supported Meta action.
-- Group/Page sharing and account actions are only possible where Meta explicitly permits them and the account has the required permissions. The initial version records and prepares opportunities; it does not publish to groups or send requests.
+- Group/Page sharing and account actions are only possible where Meta explicitly permits them and the account has the required permissions. The initial version generates search suggestions and records reviewed opportunities; it does not automatically discover, join, publish to groups, or send requests.
 
 ## Run locally (Python 3.10+)
 ```bash
