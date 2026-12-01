@@ -160,6 +160,58 @@ def sync_products() -> dict:
     return {"synced": len(products), "synced_at": synced_at}
 
 
+def build_product_caption(product: sqlite3.Row, platform: str) -> str:
+    """Create a copy-ready product post using only verified catalog fields."""
+    name = str(product["name"]).strip()
+    price = float(product["price"] or 0)
+    description = " ".join(str(product["description"] or "").split())
+    product_url = str(product["product_url"]).strip()
+    phone = "".join(ch for ch in os.getenv("WHATSAPP_NUMBER", "") if ch.isdigit())
+    whatsapp_url = f"https://wa.me/{phone}" if phone else ""
+
+    lines = [name, f"Price: Rs. {price:,.0f}"]
+    if description:
+        lines.extend(["", description[:700]])
+    if whatsapp_url:
+        lines.extend(["", f"Order on WhatsApp: {whatsapp_url}"])
+    else:
+        lines.extend(["", "Order on WhatsApp: Configure WHATSAPP_NUMBER in .env"])
+    lines.extend(["", f"Product link: {product_url}"])
+    hashtags = "#Cart2Door #OnlineShoppingPakistan"
+    if platform == "instagram":
+        hashtags += " #PakistanShopping #ShopOnline"
+    lines.extend(["", hashtags])
+    return "\\n".join(lines)
+
+
+@app.get("/content/{product_id}", response_class=HTMLResponse)
+def product_content(product_id: str):
+    with db() as conn:
+        product = conn.execute("SELECT * FROM products WHERE product_id=?", (product_id,)).fetchone()
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found. Sync products first.")
+
+    esc = lambda value: html.escape(str(value or ""), quote=True)
+    facebook_caption = build_product_caption(product, "facebook")
+    instagram_caption = build_product_caption(product, "instagram")
+    return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width,initial-scale=1'>
+    <title>Post content · {esc(product['name'])}</title>
+    <style>body{{font:15px Arial,sans-serif;max-width:850px;margin:30px auto;padding:0 16px;color:#17202a}}
+    textarea{{width:100%;min-height:190px;padding:12px;box-sizing:border-box;border:1px solid #ccd2d8;border-radius:8px;font:14px Arial}}
+    button,a{{display:inline-block;padding:10px 14px;border-radius:6px;margin:8px 8px 8px 0}}
+    button{{background:#176b45;color:white;border:0;cursor:pointer}}a{{background:#eee;color:#17202a;text-decoration:none}}
+    </style></head><body><a href='/'>← Dashboard</a><h1>{esc(product['name'])}</h1>
+    <p>Price: Rs. {product['price']:,.0f}</p>
+    <h2>Facebook caption</h2><textarea readonly>{esc(facebook_caption)}</textarea>
+    <button onclick="navigator.clipboard.writeText(document.getElementById('fb').value)" id="fb-copy">Copy Facebook caption</button>
+    <h2>Instagram caption</h2><textarea id='ig' readonly>{esc(instagram_caption)}</textarea>
+    <button onclick="navigator.clipboard.writeText(document.getElementById('ig').value)">Copy Instagram caption</button>
+    <textarea id='fb' hidden>{esc(facebook_caption)}</textarea>
+    <p class='muted'>Copy-ready drafts only. Nothing is published automatically.</p>
+    </body></html>""")
+
+
 def product_ideas(products: list[sqlite3.Row]) -> list[dict]:
     ideas = []
     for product in products:
@@ -229,7 +281,7 @@ def dashboard():
     product_rows = "".join(
         f"<tr><td>{esc(p['name'])}</td><td>{esc(p['category'])}</td>"
         f"<td>Rs. {p['price']:,.0f}</td><td>{esc(', '.join(json.loads(p['tags'] or '[]')))}</td>"
-        f"<td><a href='{esc(p['product_url'])}' target='_blank' rel='noopener'>Open product</a></td></tr>"
+        f"<td><a href='{esc(p['product_url'])}' target='_blank' rel='noopener'>Open product</a> · <a href='/content/{esc(p['product_id'])}'>Create post</a></td></tr>"
         for p in products
     ) or "<tr><td colspan='5'>Products not synced yet. Click Sync products.</td></tr>"
 
@@ -320,7 +372,7 @@ def dashboard():
     <form class='sync' method='get' action='/diagnostics/catalog'><button type='submit'>Test live API connection</button></form>
     <form class='sync' method='post' action='/sync-products'><button type='submit'>Sync products from Cart2Door</button></form>
     <p class='muted'>Synced products: {len(products)} · Store API: {esc(API_BASE)}</p>
-    <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Link</th></tr></thead><tbody>{product_rows}</tbody></table>
+    <table><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Tags</th><th>Links / content</th></tr></thead><tbody>{product_rows}</tbody></table>
     <h2>2. Product-based audience ideas</h2>{idea_rows}
     <h2>3. Audience Finder — search suggestions</h2>
     <p class='muted'>Searches are generated from your synced product categories and tags. Open a search, review public group/Page rules and activity yourself, then add suitable results to the review list below. This MVP does not scrape Facebook or auto-join/share.</p>
