@@ -180,6 +180,22 @@ def sync_products() -> dict:
     return {"synced": len(products), "synced_at": synced_at}
 
 
+def build_dashboard_handoff_url(product_id: str, caption: str, platform: str) -> str:
+    """Build a prefilled link to Cart2Door's authenticated Content Studio."""
+    safe_platform = platform if platform in {"facebook", "instagram"} else "facebook"
+    query = urllib.parse.urlencode({
+        "product": str(product_id),
+        "type": "caption",
+        "platform": safe_platform,
+        "caption": caption,
+    })
+    store_url = os.getenv(
+        "CART2DOOR_STORE_URL",
+        "https://trend-gadgets-storefront.vercel.app",
+    ).rstrip("/")
+    return f"{store_url}/admin-dashboard/content/add?{query}"
+
+
 def build_product_caption(product: sqlite3.Row, platform: str) -> str:
     """Create a copy-ready product post using only verified catalog fields."""
     name = str(product["name"]).strip()
@@ -228,7 +244,9 @@ def product_content(product_id: str):
     <h2>Instagram caption</h2><textarea id='ig' readonly>{esc(instagram_caption)}</textarea>
     <button onclick="navigator.clipboard.writeText(document.getElementById('ig').value)">Copy Instagram caption</button>
     <textarea id='fb' hidden>{esc(facebook_caption)}</textarea>
-    <p class='muted'>Copy-ready drafts only. Nothing is published automatically.</p>
+    <p><a href='{esc(build_dashboard_handoff_url(product['product_id'], facebook_caption, 'facebook'))}'>Continue in Cart2Door Content Studio (Facebook)</a></p>
+    <p><a href='{esc(build_dashboard_handoff_url(product['product_id'], instagram_caption, 'instagram'))}'>Continue in Cart2Door Content Studio (Instagram)</a></p>
+    <p class='muted'>This opens the authenticated Cart2Door dashboard with product and caption prefilled. Review it, add media if needed, and save as a draft; nothing is published automatically.</p>
     </body></html>""")
 
 
