@@ -30,7 +30,7 @@ copy .env.example .env
 uvicorn app:app --reload
 ```
 
-Open http://127.0.0.1:8000 and click **Sync products from Cart2Door**. The GitHub Actions workflow also runs syntax, import, and scoring unit tests.
+Open http://127.0.0.1:8000, click **Test live API connection** first, then **Sync products from Cart2Door**. The diagnostic is read-only and reports API reachability, returned product count, and sample response fields. The GitHub Actions workflow also runs syntax, import, and scoring unit tests.
 
 ## Configuration
 Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. No admin password or Meta token is required for the research-only MVP. **Keep this service bound to localhost for personal use.** The current dashboard does not include user authentication; do not expose it directly to the public internet. If hosted remotely, put it behind a trusted authentication layer and HTTPS. Never commit real access tokens or passwords.
