@@ -1,7 +1,9 @@
 "use client";
 
 export default function SocialGrowthAgentPage() {
-  const agentUrl = "http://127.0.0.1:8001/";
+  const agentUrl =
+    process.env.NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL ||
+    "https://cart2door-social-growth-agent.onrender.com/";
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
@@ -12,10 +14,10 @@ export default function SocialGrowthAgentPage() {
           Product-based public audience research, relevant Facebook Groups and Pages discovery,
           Instagram profile research, and per-destination sharing links.
         </p>
-        <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <strong>Local agent required:</strong> This tool runs on your own computer, not on the
-          Cart2Door website server. Start its Python service first; keep it bound to localhost.
-          If it is not running, the button below will not open the agent.
+        <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <strong>Cloud agent:</strong> This service runs online, independently of your computer.
+          Open it using the button below. Sign in with the cloud-agent credentials configured in
+          Render; no local Python server is required.
         </div>
         <a
           href={agentUrl}
