@@ -30,7 +30,7 @@ class PublicProspectResearchTests(unittest.TestCase):
             {"name": "Invalid external", "url": "https://example.com/group", "notes": "not social"},
         ]
         result = app.discover_public_prospects(max_queries=1)
-        self.assertEqual(result["added"], 4)  # two valid results per group/page search
+        self.assertEqual(result["added"], 2)  # duplicate URLs across the group/page query are deduplicated
         again = app.discover_public_prospects(max_queries=1)
         self.assertEqual(again["added"], 0)
         with app.db() as conn:
