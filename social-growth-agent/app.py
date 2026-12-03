@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import html
+import io
 import json
 import os
 import secrets
@@ -78,7 +79,7 @@ def db():
             snapshot = conn.serialize()
             new_file_id = bucket.upload_from_stream(
                 f"social-growth-agent-{datetime.now(timezone.utc).timestamp()}.sqlite3",
-                snapshot,
+                io.BytesIO(snapshot),
                 metadata={"purpose": "Cart2Door Social Growth Agent SQLite snapshot"},
             )
             old_file_id = state.get("file_id") if state else None
