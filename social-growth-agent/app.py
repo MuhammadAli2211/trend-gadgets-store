@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import html
 import json
 import os
+import secrets
 import sqlite3
 import urllib.error
 import urllib.parse
@@ -17,8 +19,8 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 load_dotenv()
 
@@ -27,6 +29,39 @@ API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title=APP_NAME, version="0.4.0")
+
+# Cloud deployments are protected with HTTP Basic Auth. Local development remains unchanged.
+@app.middleware("http")
+async def protect_cloud_dashboard(request: Request, call_next):
+    if request.url.path == "/health" or os.getenv("APP_ENV", "").casefold() != "production":
+        return await call_next(request)
+
+    expected_username = os.getenv("AGENT_USERNAME", "cart2door-admin")
+    expected_password = os.getenv("AGENT_PASSWORD", "")
+    challenge = {"WWW-Authenticate": 'Basic realm="Cart2Door Social Growth Agent"', "Cache-Control": "no-store"}
+    if not expected_password:
+        return PlainTextResponse("Agent access is not configured.", status_code=503, headers={"Cache-Control": "no-store"})
+
+    authorization = request.headers.get("authorization", "")
+    scheme, _, encoded = authorization.partition(" ")
+    if scheme.casefold() != "basic" or not encoded:
+        return PlainTextResponse("Authentication required.", status_code=401, headers=challenge)
+
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+        supplied_username, separator, supplied_password = decoded.partition(":")
+    except (ValueError, UnicodeDecodeError):
+        supplied_username, separator, supplied_password = "", "", ""
+
+    valid_user = secrets.compare_digest(supplied_username, expected_username)
+    valid_password = secrets.compare_digest(supplied_password, expected_password)
+    if not separator or not (valid_user and valid_password):
+        return PlainTextResponse("Invalid credentials.", status_code=401, headers=challenge)
+
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 DEFAULT_KEYWORDS = [
     "gadgets", "electronics", "mobile accessories", "online shopping",
