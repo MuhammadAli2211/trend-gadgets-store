@@ -36,7 +36,7 @@ class PublicProspectResearchTests(unittest.TestCase):
         again = app.discover_public_prospects(max_queries=1)
         self.assertEqual(again["added"], 0)
         with app.db() as conn:
-            rows = conn.execute("SELECT url,status FROM prospects").fetchall()
+            rows = conn.execute("SELECT url,status,kind FROM prospects").fetchall()
         # Two unique Facebook URLs are retained; duplicate search hits are ignored.
         self.assertEqual(len(rows), 3)
         self.assertEqual(len({row["url"] for row in rows}), 3)
