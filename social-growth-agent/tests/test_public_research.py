@@ -27,19 +27,23 @@ class PublicProspectResearchTests(unittest.TestCase):
              "notes": "Buy sell gadgets Pakistan community"},
             {"name": "Cart2Door Fan Page", "url": "https://www.facebook.com/cart2doorfan/",
              "notes": "Shop gadgets and portable fans"},
+            {"name": "Cart2Door Instagram", "url": "https://www.instagram.com/cart2doorshop/", "notes": "Pakistan online shop"},
             {"name": "Invalid external", "url": "https://example.com/group", "notes": "not social"},
         ]
         result = app.discover_public_prospects(max_queries=1)
-        self.assertEqual(result["added"], 2)
+        self.assertGreaterEqual(result["queries"], 3)
+        self.assertEqual(result["added"], 3)
         again = app.discover_public_prospects(max_queries=1)
         self.assertEqual(again["added"], 0)
         with app.db() as conn:
             rows = conn.execute("SELECT url,status FROM prospects").fetchall()
         # Two unique Facebook URLs are retained; duplicate search hits are ignored.
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(len({row["url"] for row in rows}), 2)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len({row["url"] for row in rows}), 3)
         self.assertTrue(all(row["status"] == "review" for row in rows))
-        self.assertTrue(all("facebook.com" in row["url"] for row in rows))
+        self.assertEqual({row["kind"] for row in rows}, {"group", "page"})
+        self.assertTrue(any("instagram.com" in row["url"] for row in rows))
+        self.assertTrue(any("/groups/" in row["url"] for row in rows))
 
 
 if __name__ == "__main__":
