@@ -7,6 +7,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,7 +26,7 @@ APP_NAME = os.getenv("APP_NAME", "Cart2Door Social Growth Agent")
 API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/api").rstrip("/")
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-app = FastAPI(title=APP_NAME, version="0.2.0")
+app = FastAPI(title=APP_NAME, version="0.3.0")
 
 DEFAULT_KEYWORDS = [
     "gadgets", "electronics", "mobile accessories", "online shopping",
@@ -291,6 +292,65 @@ def product_ideas(products: list[sqlite3.Row]) -> list[dict]:
     return ideas
 
 
+def search_public_web(query: str) -> list[dict]:
+    """Read Bing public RSS search results; no Facebook login or private scraping."""
+    url = "https://www.bing.com/search?format=rss&q=" + urllib.parse.quote(query)
+    request = urllib.request.Request(url, headers={"Accept": "application/rss+xml, application/xml", "User-Agent": "Cart2Door-Growth-Agent/0.3"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            xml_data = response.read(1_000_000)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        log("public_research_search_failed", f"Bing RSS query failed: {exc}")
+        return []
+    try:
+        root = ET.fromstring(xml_data)
+    except ET.ParseError:
+        log("public_research_search_failed", "Bing RSS returned invalid XML.")
+        return []
+    results = []
+    for item in root.findall(".//item")[:10]:
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        description = " ".join((item.findtext("description") or "").split())
+        if title and is_allowed_social_url(link):
+            results.append({"name": title[:180], "url": link[:500], "notes": description[:800]})
+    return results
+
+
+def discover_public_prospects(max_queries: int = 8) -> dict:
+    """Discover indexed public Facebook group/Page URLs from store product topics."""
+    with db() as conn:
+        products = conn.execute("SELECT name,category,tags FROM products ORDER BY category,name").fetchall()
+    topics, seen = [], set()
+    for product in products:
+        for term in [product["category"], *json.loads(product["tags"] or "[]"), product["name"]]:
+            term = " ".join(str(term or "").split()).strip()
+            if len(term) >= 3 and term.casefold() not in seen:
+                seen.add(term.casefold())
+                topics.append(term)
+    if not topics:
+        topics = ["online shopping gadgets Pakistan", "mobile accessories Pakistan"]
+    candidates = []
+    for topic in topics[:max_queries]:
+        for kind, query in [("group", f'site:facebook.com/groups "{topic}" Pakistan'), ("page", f'site:facebook.com "{topic}" Pakistan page')]:
+            for result in search_public_web(query):
+                url = result["url"].split("?")[0].rstrip("/")
+                if not is_allowed_social_url(url):
+                    continue
+                notes = f"Found via public web search for {topic}. {result['notes']}"
+                candidates.append({"name": result["name"], "url": url, "kind": kind, "notes": notes})
+    added = 0
+    with db() as conn:
+        for item in candidates:
+            if conn.execute("SELECT id FROM prospects WHERE url=?", (item["url"],)).fetchone():
+                continue
+            score = score_prospect(item["name"], item["notes"], item["kind"])
+            conn.execute("INSERT INTO prospects(name,url,kind,notes,score,status,created_at) VALUES(?,?,?,?,?,'review',?)",
+                (item["name"][:180], item["url"][:500], item["kind"], item["notes"][:1000], score, datetime.now(timezone.utc).isoformat()))
+            added += 1
+    log("public_prospects_discovered", f"Found {len(candidates)} indexed candidates; added {added} new prospects for review.")
+    return {"found": len(candidates), "added": added, "queries": min(len(topics), max_queries)}
+
 def run_daily_automation() -> dict:
     """Sync products and prepare one FB + IG handoff per product/day."""
     sync_result = sync_products()
@@ -337,6 +397,12 @@ def shutdown() -> None:
         scheduler.shutdown(wait=False)
 
 
+@app.post("/research/run")
+def run_public_research():
+    discover_public_prospects()
+    return RedirectResponse("/", status_code=303)
+
+
 @app.post("/automation/run")
 def run_automation_now():
     try:
@@ -351,7 +417,7 @@ def run_automation_now():
 def health():
     with db() as conn:
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-    return {"status": "ok", "version": "0.2.0", "synced_products": count, "mode": "research-and-review-only"}
+    return {"status": "ok", "version": "0.3.0", "synced_products": count, "mode": "research-and-review-only"}
 
 
 @app.get("/diagnostics/catalog")
@@ -491,7 +557,7 @@ def dashboard():
     .idea{{padding:12px 0;border-bottom:1px solid #e5e7eb}}.sync{{margin:10px 0 20px}}
     @media(max-width:750px){{form.add{{grid-template-columns:1fr}}table{{display:block;overflow-x:auto}}}}
     </style></head><body>
-    <h1>{esc(APP_NAME)}</h1><p class='muted'>Separate Cart2Door workspace · v0.2.0</p>
+    <h1>{esc(APP_NAME)}</h1><p class='muted'>Separate Cart2Door workspace · v0.3.0</p>
     <div class='notice'><b>Safe mode:</b> Product data is read from the public Cart2Door catalog.
     This tool suggests audiences and scores manually supplied public group/Page links.
     It does not scrape Facebook, send friend requests, mass-follow, DM, or auto-post to groups.</div>
@@ -509,7 +575,10 @@ def dashboard():
     <h2>4. Audience Finder — search suggestions</h2>
     <p class='muted'>Searches are generated from your synced product categories and tags. Open a search, review public group/Page rules and activity yourself, then add suitable results to the review list below. This MVP does not scrape Facebook or auto-join/share.</p>
     <table><thead><tr><th>Product topic</th><th>Find groups</th><th>Find Pages</th></tr></thead><tbody>{audience_search_html}</tbody></table>
-    <h2>5. Add public groups / Pages for review</h2>
+    <h2>5. Automatic public audience research</h2>
+    <p class='muted'>Searches indexed public web results using synced product categories/tags and stores matching Facebook group/Page URLs in the review queue. Results are unverified; check each destination's rules and relevance before sharing.</p>
+    <form class='sync' method='post' action='/research/run'><button type='submit'>Find public groups &amp; Pages automatically</button></form>
+    <h2>6. Add public groups / Pages for review</h2>
     <form class='add' method='post' action='/prospects'>
       <input name='name' placeholder='Group/Page name' required>
       <input name='url' type='url' placeholder='Public URL' required>
