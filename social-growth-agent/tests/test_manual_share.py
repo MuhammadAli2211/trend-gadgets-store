@@ -16,7 +16,7 @@ class ManualShareKitTests(unittest.TestCase):
 
     def test_manual_post_creates_saved_share_pack(self):
         response = app.create_manual_share_pack(
-            "New gadget available — order now", "https://example.com/product/1"
+            "New gadget available — order now", "https://example.com/product/1", ""
         )
         self.assertEqual(response.status_code, 303)
         self.assertIn("/share-kit/", response.headers["location"])
