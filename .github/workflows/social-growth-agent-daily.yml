@@ -1,0 +1,50 @@
+name: Social Growth Agent Daily Automation
+
+on:
+  schedule:
+    # 09:00 Pakistan time (UTC+5). GitHub may start scheduled jobs a little late.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cart2door-social-growth-agent-daily
+  cancel-in-progress: false
+
+jobs:
+  prepare-daily-handoffs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: social-growth-agent
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: social-growth-agent/requirements.txt
+      - name: Install agent dependencies
+        run: pip install -r requirements.txt
+      - name: Sync products and prepare daily Facebook/Instagram handoffs
+        env:
+          DATABASE_URL: ${{ secrets.SOCIAL_GROWTH_DATABASE_URL }}
+          CART2DOOR_API_URL: https://trend-gadgets-api.vercel.app/api
+          CART2DOOR_STORE_URL: https://trend-gadgets-storefront.vercel.app
+          AUTOMATION_HOUR_PK: "9"
+          AUTOMATION_MINUTE_PK: "0"
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Add SOCIAL_GROWTH_DATABASE_URL in GitHub Actions secrets."
+            exit 1
+          fi
+          python - <<'PY'
+          from app import init_db, run_daily_automation
+          init_db()
+          print(run_daily_automation())
+          PY
