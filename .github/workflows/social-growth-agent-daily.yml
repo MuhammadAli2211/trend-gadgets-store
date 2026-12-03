@@ -33,14 +33,14 @@ jobs:
         run: pip install -r requirements.txt
       - name: Sync products and prepare daily Facebook/Instagram handoffs
         env:
-          DATABASE_URL: ${{ secrets.SOCIAL_GROWTH_DATABASE_URL }}
+          MONGODB_URI: ${{ secrets.SOCIAL_GROWTH_MONGODB_URI }}
           CART2DOOR_API_URL: https://trend-gadgets-api.vercel.app/api
           CART2DOOR_STORE_URL: https://trend-gadgets-storefront.vercel.app
           AUTOMATION_HOUR_PK: "9"
           AUTOMATION_MINUTE_PK: "0"
         run: |
-          if [ -z "$DATABASE_URL" ]; then
-            echo "::error::Add SOCIAL_GROWTH_DATABASE_URL in GitHub Actions secrets."
+          if [ -z "$MONGODB_URI" ]; then
+            echo "::error::Add SOCIAL_GROWTH_MONGODB_URI in GitHub Actions secrets."
             exit 1
           fi
           python - <<'PY'

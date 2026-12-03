@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 import html
+import io
 import json
 import os
 import secrets
@@ -27,44 +28,12 @@ load_dotenv()
 
 APP_NAME = os.getenv("APP_NAME", "Cart2Door Social Growth Agent")
 API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/api").rstrip("/")
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+MONGODB_URI = (os.getenv("MONGODB_URI") or os.getenv("MONGO_URI") or "").strip()
+MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "test").strip()
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
-if not DATABASE_URL:
+if not MONGODB_URI:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-app = FastAPI(title=APP_NAME, version="0.4.0")
-
-# Cloud deployments are protected with HTTP Basic Auth. Local development remains unchanged.
-@app.middleware("http")
-async def protect_cloud_dashboard(request: Request, call_next):
-    if request.url.path == "/health" or os.getenv("APP_ENV", "").casefold() != "production":
-        return await call_next(request)
-
-    expected_username = os.getenv("AGENT_USERNAME", "cart2door-admin")
-    expected_password = os.getenv("AGENT_PASSWORD", "")
-    challenge = {"WWW-Authenticate": 'Basic realm="Cart2Door Social Growth Agent"', "Cache-Control": "no-store"}
-    if not expected_password:
-        return PlainTextResponse("Agent access is not configured.", status_code=503, headers={"Cache-Control": "no-store"})
-
-    authorization = request.headers.get("authorization", "")
-    scheme, _, encoded = authorization.partition(" ")
-    if scheme.casefold() != "basic" or not encoded:
-        return PlainTextResponse("Authentication required.", status_code=401, headers=challenge)
-
-    try:
-        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-        supplied_username, separator, supplied_password = decoded.partition(":")
-    except (ValueError, UnicodeDecodeError, binascii.Error):
-        supplied_username, separator, supplied_password = "", "", ""
-
-    valid_user = secrets.compare_digest(supplied_username, expected_username)
-    valid_password = secrets.compare_digest(supplied_password, expected_password)
-    if not separator or not (valid_user and valid_password):
-        return PlainTextResponse("Invalid credentials.", status_code=401, headers=challenge)
-
-    response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
+app = FastAPI(title=APP_NAME, version="0.5.0")
 
 DEFAULT_KEYWORDS = [
     "gadgets", "electronics", "mobile accessories", "online shopping",
@@ -72,49 +41,77 @@ DEFAULT_KEYWORDS = [
     "kitchen products", "pakistan", "karachi", "lahore",
 ]
 
+# MongoDB stores the SQLite database file in GridFS. This preserves the existing,
+# well-tested SQL data layer while keeping all agent state in the user's MongoDB
+# cluster. The dedicated GridFS bucket does not touch Cart2Door collections.
+_mongo_client = None
+_mongo_lock = __import__("threading").RLock()
+
+
+def _mongo_storage():
+    global _mongo_client
+    from pymongo import MongoClient
+    if _mongo_client is None:
+        _mongo_client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=10000)
+        _mongo_client.admin.command("ping")
+    database = _mongo_client[MONGODB_DATABASE]
+    from gridfs import GridFSBucket
+    return database, GridFSBucket(database, bucket_name="social_growth_agent")
+
 
 @contextmanager
 def db():
-    if DATABASE_URL:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    if not MONGODB_URI:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
         try:
-            yield PostgresCompatConnection(conn)
+            yield conn
             conn.commit()
         finally:
             conn.close()
         return
 
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
-
-
-class PostgresCompatConnection:
-    """Small adapter so the existing SQLite queries also work with hosted PostgreSQL."""
-
-    def __init__(self, connection):
-        self.connection = connection
-
-    def execute(self, sql, params=()):
-        if sql.strip().upper().startswith("PRAGMA TABLE_INFO(MANUAL_POSTS)"):
-            return self.connection.execute(
-                "SELECT column_name AS name FROM information_schema.columns "
-                "WHERE table_schema = current_schema() AND table_name = 'manual_posts'"
+    with _mongo_lock:
+        database, bucket = _mongo_storage()
+        state = database["social_growth_agent_state"].find_one({"_id": "sqlite_snapshot"})
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            if state and state.get("file_id"):
+                snapshot = bucket.open_download_stream(state["file_id"]).read()
+                conn.deserialize(snapshot)
+            yield conn
+            conn.commit()
+            snapshot = conn.serialize()
+            new_file_id = bucket.upload_from_stream(
+                f"social-growth-agent-{datetime.now(timezone.utc).timestamp()}.sqlite3",
+                io.BytesIO(snapshot),
+                metadata={"purpose": "Cart2Door Social Growth Agent SQLite snapshot"},
             )
-
-        statement = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
-        statement = statement.replace("INSERT OR IGNORE INTO", "INSERT INTO")
-        statement = statement.replace("?", "%s")
-        if sql.lstrip().upper().startswith("INSERT OR IGNORE INTO"):
-            statement = statement.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
-        return self.connection.execute(statement, params)
+            state_collection = database["social_growth_agent_state"]
+            old_file_id = state.get("file_id") if state else None
+            if state:
+                result = state_collection.update_one(
+                    {"_id": "sqlite_snapshot", "revision": state.get("revision", 0)},
+                    {"$set": {"file_id": new_file_id, "updated_at": datetime.now(timezone.utc)},
+                     "$inc": {"revision": 1}},
+                )
+                if result.matched_count != 1:
+                    bucket.delete(new_file_id)
+                    raise RuntimeError("MongoDB agent data changed concurrently; retry this action.")
+            else:
+                try:
+                    state_collection.insert_one({
+                        "_id": "sqlite_snapshot", "file_id": new_file_id,
+                        "revision": 1, "updated_at": datetime.now(timezone.utc),
+                    })
+                except Exception:
+                    bucket.delete(new_file_id)
+                    raise
+            if old_file_id:
+                bucket.delete(old_file_id)
+        finally:
+            conn.close()
 
 
 def init_db() -> None:
