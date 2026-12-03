@@ -705,7 +705,7 @@ def manual_share_pack(post_id: int):
     wa_share = "https://wa.me/?text=" + urllib.parse.quote(post["caption"] + (("\\n" + post["post_url"]) if post["post_url"] else ""))
     share_caption = post["caption"].strip()
     if post["post_url"] and post["post_url"] not in share_caption:
-        share_caption = f"{share_caption}\\n\\n{post['post_url']}"
+        share_caption = f"{share_caption}\n\n{post['post_url']}"
     destinations_html = "".join(
         f"<tr><td>{esc(item['name'])}</td><td>{esc(item['kind'])}</td><td>{item['score']}/100</td>"
         f"<td><button type='button' class='destination-share' data-url='{esc(item['url'])}' "
