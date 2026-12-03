@@ -51,5 +51,24 @@ class ManualShareKitTests(unittest.TestCase):
             app.create_manual_share_pack("A post", "http://example.com/post")
 
 
+    def test_each_researched_destination_opens_and_copies_the_post(self):
+        with app.db() as conn:
+            conn.execute(
+                "INSERT INTO prospects(name,url,kind,notes,score,status,created_at) VALUES(?,?,?,?,?,'review',?)",
+                ("Relevant Group", "https://www.facebook.com/groups/relevant/", "group", "Gadgets Pakistan", 88, "test"),
+            )
+        response = app.create_manual_share_pack(
+            "New gadget — order now", "https://example.com/product/2", ""
+        )
+        self.assertEqual(response.status_code, 303)
+        html = app.manual_share_pack(1).body.decode("utf-8")
+        self.assertIn("Open + copy post", html)
+        self.assertIn("openDestinationAndCopy(this)", html)
+        self.assertIn("https://www.facebook.com/groups/relevant/", html)
+        self.assertIn("navigator.clipboard.writeText(caption)", html)
+        self.assertIn("https://example.com/product/2", html)
+        self.assertIn("paste", html.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
