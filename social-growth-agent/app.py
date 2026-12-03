@@ -693,9 +693,10 @@ def manual_share_pack(post_id: int):
         destinations = conn.execute(
             "SELECT name,url,kind,score FROM prospects WHERE status IN ('review','approved') ORDER BY score DESC,id DESC LIMIT 12"
         ).fetchall()
-        product = conn.execute("SELECT product_id FROM products WHERE product_id=?", (post["product_id"],)).fetchone() if post["product_id"] else None
     if post is None:
         raise HTTPException(status_code=404, detail="Sharing pack not found.")
+    with db() as conn:
+        product = conn.execute("SELECT product_id FROM products WHERE product_id=?", (post["product_id"],)).fetchone() if post["product_id"] else None
     esc = lambda value: html.escape(str(value or ""), quote=True)
     search_text = post["caption"][:180]
     group_query = urllib.parse.quote(search_text + " Pakistan Facebook groups")
