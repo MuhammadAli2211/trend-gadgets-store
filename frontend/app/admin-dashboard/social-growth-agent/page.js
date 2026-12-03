@@ -15,9 +15,9 @@ export default function SocialGrowthAgentPage() {
           Instagram profile research, and per-destination sharing links.
         </p>
         <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <strong>Cloud agent:</strong> This service runs online, independently of your computer.
-          Open it using the button below. Sign in with the cloud-agent credentials configured in
-          Render; no local Python server is required.
+          <strong>Cloud agent:</strong> This service runs online, independently of your computer. The free hosting tier may sleep
+          when idle, so the first visit can take a short time to wake it. Sign in with the
+          cloud-agent credentials configured in Render; no local Python server is required.
         </div>
         <a
           href={agentUrl}
