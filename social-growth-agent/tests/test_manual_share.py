@@ -25,6 +25,26 @@ class ManualShareKitTests(unittest.TestCase):
         self.assertEqual(row["caption"], "New gadget available — order now")
         self.assertEqual(row["post_url"], "https://example.com/product/1")
 
+    def test_manual_post_can_open_prefilled_content_studio_for_selected_product(self):
+        with app.db() as conn:
+            conn.execute(
+                "INSERT INTO products(product_id,name,price,category,tags,product_url,synced_at) VALUES(?,?,?,?,?,?,?)",
+                ("product-1", "Test Product", 100, "gadgets", "[]", "https://example.com/product", "test"),
+            )
+            conn.execute(
+                "INSERT INTO prospects(name,url,kind,notes,score,status,created_at) VALUES(?,?,?,?,?,'review',?)",
+                ("Gadget Group", "https://www.facebook.com/groups/gadgets/", "group", "Pakistan gadgets", 80, "test"),
+            )
+        response = app.create_manual_share_pack(
+            "My manually written post", "https://example.com/post", "product-1"
+        )
+        self.assertEqual(response.status_code, 303)
+        html = app.manual_share_pack(1).body.decode("utf-8")
+        self.assertIn("Create Facebook draft in Cart2Door", html)
+        self.assertIn("Create Instagram draft in Cart2Door", html)
+        self.assertIn("Gadget Group", html)
+        self.assertIn("facebook.com/groups/gadgets", html)
+
     def test_manual_post_rejects_non_https_url(self):
         from fastapi import HTTPException
         with self.assertRaises(HTTPException):
