@@ -35,6 +35,12 @@ if not MONGODB_URI:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title=APP_NAME, version="0.5.0")
 
+DEFAULT_KEYWORDS = [
+    "gadgets", "electronics", "mobile accessories", "online shopping",
+    "tech deals", "home gadgets", "stationery", "toys", "gifts",
+    "kitchen products", "pakistan", "karachi", "lahore",
+]
+
 # MongoDB stores the SQLite database file in GridFS. This preserves the existing,
 # well-tested SQL data layer while keeping all agent state in the user's MongoDB
 # cluster. The dedicated GridFS bucket does not touch Cart2Door collections.
