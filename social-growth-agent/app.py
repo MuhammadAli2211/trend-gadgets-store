@@ -26,7 +26,7 @@ APP_NAME = os.getenv("APP_NAME", "Cart2Door Social Growth Agent")
 API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/api").rstrip("/")
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-app = FastAPI(title=APP_NAME, version="0.3.0")
+app = FastAPI(title=APP_NAME, version="0.4.0")
 
 DEFAULT_KEYWORDS = [
     "gadgets", "electronics", "mobile accessories", "online shopping",
@@ -317,8 +317,32 @@ def search_public_web(query: str) -> list[dict]:
     return results
 
 
+def classify_public_destination(url: str, requested_kind: str) -> str | None:
+    """Keep public search results in the destination class actually requested."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").casefold().removeprefix("www.")
+        path = parsed.path.casefold().rstrip("/")
+    except ValueError:
+        return None
+    if host == "instagram.com":
+        if requested_kind != "page":
+            return None
+        reserved = {"", "p", "reel", "reels", "stories", "explore", "accounts", "direct", "about"}
+        first = path.strip("/").split("/", 1)[0] if path else ""
+        return "page" if first not in reserved else None
+    if host not in {"facebook.com", "m.facebook.com", "fb.com"}:
+        return None
+    if requested_kind == "group":
+        return "group" if path.startswith("/groups/") else None
+    if requested_kind == "page":
+        reserved = ("/groups/", "/watch", "/marketplace", "/events", "/help", "/login", "/photo", "/posts/")
+        return None if any(path.startswith(prefix) for prefix in reserved) else "page"
+    return None
+
+
 def discover_public_prospects(max_queries: int = 8) -> dict:
-    """Discover indexed public Facebook group/Page URLs from store product topics."""
+    """Discover indexed public Facebook groups, Facebook Pages and Instagram profiles from store topics."""
     with db() as conn:
         products = conn.execute("SELECT name,category,tags FROM products ORDER BY category,name").fetchall()
     topics, seen = [], set()
@@ -331,14 +355,24 @@ def discover_public_prospects(max_queries: int = 8) -> dict:
     if not topics:
         topics = ["online shopping gadgets Pakistan", "mobile accessories Pakistan"]
     candidates = []
+    searches = 0
     for topic in topics[:max_queries]:
-        for kind, query in [("group", f'site:facebook.com/groups "{topic}" Pakistan'), ("page", f'site:facebook.com "{topic}" Pakistan page')]:
+        queries = [
+            ("group", f'site:facebook.com/groups "{topic}" Pakistan'),
+            ("page", f'site:facebook.com "{topic}" Pakistan shop page'),
+            ("page", f'site:instagram.com "{topic}" Pakistan shop'),
+        ]
+        for requested_kind, query in queries:
+            searches += 1
             for result in search_public_web(query):
                 url = result["url"].split("?")[0].rstrip("/")
                 if not is_allowed_social_url(url):
                     continue
-                notes = f"Found via public web search for {topic}. {result['notes']}"
-                candidates.append({"name": result["name"], "url": url, "kind": kind, "notes": notes})
+                actual_kind = classify_public_destination(url, requested_kind)
+                if actual_kind is None:
+                    continue
+                notes = f"Found via public web search for {topic}. Search type: {requested_kind}. {result['notes']}"
+                candidates.append({"name": result["name"], "url": url, "kind": actual_kind, "notes": notes})
     added = 0
     with db() as conn:
         for item in candidates:
@@ -349,7 +383,7 @@ def discover_public_prospects(max_queries: int = 8) -> dict:
                 (item["name"][:180], item["url"][:500], item["kind"], item["notes"][:1000], score, datetime.now(timezone.utc).isoformat()))
             added += 1
     log("public_prospects_discovered", f"Found {len(candidates)} indexed candidates; added {added} new prospects for review.")
-    return {"found": len(candidates), "added": added, "queries": min(len(topics), max_queries)}
+    return {"found": len(candidates), "added": added, "queries": searches}
 
 def run_daily_automation() -> dict:
     """Sync products and prepare one FB + IG handoff per product/day."""
@@ -417,7 +451,7 @@ def run_automation_now():
 def health():
     with db() as conn:
         count = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-    return {"status": "ok", "version": "0.3.0", "synced_products": count, "mode": "research-and-review-only"}
+    return {"status": "ok", "version": "0.4.0", "synced_products": count, "mode": "public-research-and-authorized-publishing-handoff"}
 
 
 @app.get("/diagnostics/catalog")
@@ -646,6 +680,10 @@ def create_manual_share_pack(caption: str = Form(...), post_url: str = Form(""))
 def manual_share_pack(post_id: int):
     with db() as conn:
         post = conn.execute("SELECT * FROM manual_posts WHERE id=?", (post_id,)).fetchone()
+        destinations = conn.execute(
+            "SELECT name,url,kind,score FROM prospects WHERE status IN ('review','approved') ORDER BY score DESC,id DESC LIMIT 12"
+        ).fetchall()
+        product = conn.execute("SELECT product_id FROM products ORDER BY category,name LIMIT 1").fetchone()
     if post is None:
         raise HTTPException(status_code=404, detail="Sharing pack not found.")
     esc = lambda value: html.escape(str(value or ""), quote=True)
@@ -654,6 +692,21 @@ def manual_share_pack(post_id: int):
     page_query = urllib.parse.quote(search_text + " Pakistan Facebook pages")
     fb_share = "https://www.facebook.com/sharer/sharer.php?" + urllib.parse.urlencode({"u": post["post_url"]}) if post["post_url"] else "https://www.facebook.com/"
     wa_share = "https://wa.me/?text=" + urllib.parse.quote(post["caption"] + (("\\n" + post["post_url"]) if post["post_url"] else ""))
+    destinations_html = "".join(
+        f"<tr><td>{esc(item['name'])}</td><td>{esc(item['kind'])}</td><td>{item['score']}/100</td>"
+        f"<td><a href='{esc(item['url'])}' target='_blank' rel='noopener'>Open destination</a></td></tr>"
+        for item in destinations
+    ) or "<tr><td colspan='4'>No researched destinations yet. Run public research from the dashboard first.</td></tr>"
+    if product:
+        facebook_studio = build_dashboard_handoff_url(product["product_id"], post["caption"], "facebook")
+        instagram_studio = build_dashboard_handoff_url(product["product_id"], post["caption"], "instagram")
+        studio_links = (
+            f"<p><a href='{esc(facebook_studio)}' target='_blank' rel='noopener'>Create Facebook draft in Cart2Door</a>"
+            f"<a href='{esc(instagram_studio)}' target='_blank' rel='noopener'>Create Instagram draft in Cart2Door</a></p>"
+            "<small>Opens your authenticated Content Studio with this caption and a catalog product selected. Review and submit the draft there; this agent does not publish it.</small>"
+        )
+    else:
+        studio_links = "<p>Sync Cart2Door products first to prepare a Facebook/Instagram Content Studio draft.</p>"
     return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
     <meta name='viewport' content='width=device-width,initial-scale=1'><title>Sharing pack #{post_id}</title>
     <style>body{{font:15px Arial,sans-serif;max-width:850px;margin:30px auto;padding:0 16px;color:#17202a}}
@@ -662,10 +715,13 @@ def manual_share_pack(post_id: int):
     <textarea readonly>{esc(post['caption'])}</textarea>
     <p><a href='{esc(fb_share)}' target='_blank' rel='noopener'>Share on Facebook</a>
     <a href='{esc(wa_share)}' target='_blank' rel='noopener'>Share on WhatsApp</a></p>
-    <h2>Find relevant destinations</h2>
+    <h2>Publish to your own connected accounts</h2>{studio_links}
+    <h2>Relevant researched destinations</h2>
     <p><a href='https://www.facebook.com/search/groups/?q={group_query}' target='_blank' rel='noopener'>Search Facebook groups</a>
-    <a href='https://www.facebook.com/search/pages/?q={page_query}' target='_blank' rel='noopener'>Search Facebook Pages</a></p>
-    <p>Open each destination, check its rules, and share only where promotion is allowed. Facebook group and other-Page posting is not performed automatically.</p>
+    <a href='https://www.facebook.com/search/pages/?q={page_query}' target='_blank' rel='noopener'>Search Facebook Pages</a>
+    <a href='https://www.instagram.com/' target='_blank' rel='noopener'>Open Instagram</a></p>
+    <table><thead><tr><th>Destination</th><th>Type</th><th>Fit</th><th>Action</th></tr></thead><tbody>{destinations_html}</tbody></table>
+    <p>Open a destination and share only where its rules allow promotion. Group/other-Page publishing is not available through the official API, so this agent does not auto-post there.</p>
     </body></html>""")
 
 @app.post("/prospects")
