@@ -27,8 +27,10 @@ load_dotenv()
 
 APP_NAME = os.getenv("APP_NAME", "Cart2Door Social Growth Agent")
 API_BASE = os.getenv("CART2DOOR_API_URL", "https://trend-gadgets-api.vercel.app/api").rstrip("/")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/social_growth.db"))
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+if not DATABASE_URL:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title=APP_NAME, version="0.4.0")
 
 # Cloud deployments are protected with HTTP Basic Auth. Local development remains unchanged.
@@ -73,6 +75,18 @@ DEFAULT_KEYWORDS = [
 
 @contextmanager
 def db():
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        try:
+            yield PostgresCompatConnection(conn)
+            conn.commit()
+        finally:
+            conn.close()
+        return
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
@@ -80,6 +94,27 @@ def db():
         conn.commit()
     finally:
         conn.close()
+
+
+class PostgresCompatConnection:
+    """Small adapter so the existing SQLite queries also work with hosted PostgreSQL."""
+
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, params=()):
+        if sql.strip().upper().startswith("PRAGMA TABLE_INFO(MANUAL_POSTS)"):
+            return self.connection.execute(
+                "SELECT column_name AS name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'manual_posts'"
+            )
+
+        statement = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        statement = statement.replace("INSERT OR IGNORE INTO", "INSERT INTO")
+        statement = statement.replace("?", "%s")
+        if sql.lstrip().upper().startswith("INSERT OR IGNORE INTO"):
+            statement = statement.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        return self.connection.execute(statement, params)
 
 
 def init_db() -> None:
@@ -714,10 +749,10 @@ def create_manual_share_pack(caption: str = Form(...), post_url: str = Form(""),
         if product_id and not conn.execute("SELECT 1 FROM products WHERE product_id=?", (product_id,)).fetchone():
             raise HTTPException(status_code=400, detail="Selected Cart2Door product was not found. Sync products first.")
         cursor = conn.execute(
-            "INSERT INTO manual_posts(caption,post_url,product_id,created_at) VALUES(?,?,?,?)",
+            "INSERT INTO manual_posts(caption,post_url,product_id,created_at) VALUES(?,?,?,?) RETURNING id",
             (caption, post_url, product_id, datetime.now(timezone.utc).isoformat()),
         )
-        post_id = cursor.lastrowid
+        post_id = cursor.fetchone()["id"]
     log("manual_share_pack_created", f"Prepared manual post sharing pack #{post_id}.")
     return RedirectResponse(f"/share-kit/{post_id}", status_code=303)
 
