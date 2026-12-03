@@ -703,9 +703,13 @@ def manual_share_pack(post_id: int):
     page_query = urllib.parse.quote(search_text + " Pakistan Facebook pages")
     fb_share = "https://www.facebook.com/sharer/sharer.php?" + urllib.parse.urlencode({"u": post["post_url"]}) if post["post_url"] else "https://www.facebook.com/"
     wa_share = "https://wa.me/?text=" + urllib.parse.quote(post["caption"] + (("\\n" + post["post_url"]) if post["post_url"] else ""))
+    share_caption = post["caption"].strip()
+    if post["post_url"] and post["post_url"] not in share_caption:
+        share_caption = f"{share_caption}\n\n{post['post_url']}"
     destinations_html = "".join(
         f"<tr><td>{esc(item['name'])}</td><td>{esc(item['kind'])}</td><td>{item['score']}/100</td>"
-        f"<td><a href='{esc(item['url'])}' target='_blank' rel='noopener'>Open destination</a></td></tr>"
+        f"<td><button type='button' class='destination-share' data-url='{esc(item['url'])}' "
+        f"data-caption='{esc(share_caption)}' onclick='openDestinationAndCopy(this)'>Open + copy post</button></td></tr>"
         for item in destinations
     ) or "<tr><td colspan='4'>No researched destinations yet. Run public research from the dashboard first.</td></tr>"
     if product:
@@ -721,9 +725,19 @@ def manual_share_pack(post_id: int):
     return HTMLResponse(f"""<!doctype html><html><head><meta charset='utf-8'>
     <meta name='viewport' content='width=device-width,initial-scale=1'><title>Sharing pack #{post_id}</title>
     <style>body{{font:15px Arial,sans-serif;max-width:850px;margin:30px auto;padding:0 16px;color:#17202a}}
-    textarea{{width:100%;min-height:160px;padding:12px;box-sizing:border-box}}a{{display:inline-block;padding:10px 13px;margin:6px;background:#eee;color:#17202a;text-decoration:none;border-radius:6px}}
-    </style></head><body><a href='/share-kit'>← Sharing kit</a><h1>Sharing pack #{post_id}</h1>
-    <textarea readonly>{esc(post['caption'])}</textarea>
+    textarea{{width:100%;min-height:160px;padding:12px;box-sizing:border-box}}a,button{{display:inline-block;padding:10px 13px;margin:6px;background:#eee;color:#17202a;text-decoration:none;border:0;border-radius:6px;cursor:pointer}}
+    .destination-share{{background:#176b45;color:#fff}}
+    </style><script>
+    async function openDestinationAndCopy(button){{
+      const url=button.dataset.url, caption=button.dataset.caption;
+      window.open(url,'_blank','noopener');
+      try{{await navigator.clipboard.writeText(caption);button.textContent='Opened + caption copied';}}
+      catch(error){{const box=document.getElementById('share-caption');box.focus();box.select();button.textContent='Opened — copy selected caption';}}
+    }}
+    </script></head><body><a href='/share-kit'>← Sharing kit</a><h1>Sharing pack #{post_id}</h1>
+    <p>Har target ke liye button dabao: destination alag tab mein khulega aur post caption copy ho jayega. Wahan composer mein paste karke Post dabao.</p>
+    <textarea id='share-caption' readonly>{esc(share_caption)}</textarea>
+    <button type='button' onclick="navigator.clipboard.writeText(document.getElementById('share-caption').value)">Copy post caption</button>
     <p><a href='{esc(fb_share)}' target='_blank' rel='noopener'>Share on Facebook</a>
     <a href='{esc(wa_share)}' target='_blank' rel='noopener'>Share on WhatsApp</a></p>
     <h2>Publish to your own connected accounts</h2>{studio_links}
@@ -732,7 +746,7 @@ def manual_share_pack(post_id: int):
     <a href='https://www.facebook.com/search/pages/?q={page_query}' target='_blank' rel='noopener'>Search Facebook Pages</a>
     <a href='https://www.instagram.com/' target='_blank' rel='noopener'>Open Instagram</a></p>
     <table><thead><tr><th>Destination</th><th>Type</th><th>Fit</th><th>Action</th></tr></thead><tbody>{destinations_html}</tbody></table>
-    <p>Open a destination and share only where its rules allow promotion. Group/other-Page publishing is not available through the official API, so this agent does not auto-post there.</p>
+    <p>Each target button opens that exact public Group/Page/profile and copies your complete caption (including the supplied post URL). Paste it into the destination composer and press Post yourself. Facebook does not provide a supported URL that pre-fills arbitrary Group/Page composers; some destinations may disable visitor posts or require membership. The agent never auto-posts.</p>
     </body></html>""")
 
 @app.post("/prospects")
