@@ -86,9 +86,13 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 caption TEXT NOT NULL,
                 post_url TEXT DEFAULT '',
+                product_id TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             )
         """)
+        manual_columns = {row["name"] for row in conn.execute("PRAGMA table_info(manual_posts)")}
+        if "product_id" not in manual_columns:
+            conn.execute("ALTER TABLE manual_posts ADD COLUMN product_id TEXT DEFAULT ''")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -632,6 +636,7 @@ def manual_share_kit():
     """Prepare a compliant sharing pack for a post supplied manually by the owner."""
     with db() as conn:
         posts = conn.execute("SELECT * FROM manual_posts ORDER BY id DESC LIMIT 20").fetchall()
+        products = conn.execute("SELECT product_id,name FROM products ORDER BY name").fetchall()
     esc = lambda value: html.escape(str(value or ""), quote=True)
     rows = "".join(
         f"<tr><td>{p['id']}</td><td>{esc(p['caption'][:160])}</td>"
@@ -651,13 +656,16 @@ def manual_share_kit():
     <form method='post' action='/share-kit/create'>
     <label>Post caption</label><textarea name='caption' required maxlength='5000' placeholder='Paste your complete post here'></textarea>
     <label>Public post/product URL (optional)</label><input name='post_url' type='url' maxlength='1000' placeholder='https://...'>
+    <label>Related Cart2Door product (optional; needed for Content Studio draft)</label>
+    <select name='product_id'><option value=''>No product selected</option>
+    {''.join(f"<option value='{esc(p['product_id'])}'>{esc(p['name'])}</option>" for p in products)}</select>
     <button type='submit'>Prepare sharing links</button></form>
     <h2>Recent sharing packs</h2><table><thead><tr><th>ID</th><th>Caption</th><th>Links</th><th>Created</th></tr></thead><tbody>{rows}</tbody></table>
     </body></html>""")
 
 
 @app.post("/share-kit/create")
-def create_manual_share_pack(caption: str = Form(...), post_url: str = Form("")):
+def create_manual_share_pack(caption: str = Form(...), post_url: str = Form(""), product_id: str = Form("")):
     caption = caption.strip()
     post_url = post_url.strip()
     if not caption or len(caption) > 5000:
@@ -667,9 +675,11 @@ def create_manual_share_pack(caption: str = Form(...), post_url: str = Form(""))
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise HTTPException(status_code=400, detail="Post URL must be a public HTTPS URL.")
     with db() as conn:
+        if product_id and not conn.execute("SELECT 1 FROM products WHERE product_id=?", (product_id,)).fetchone():
+            raise HTTPException(status_code=400, detail="Selected Cart2Door product was not found. Sync products first.")
         cursor = conn.execute(
-            "INSERT INTO manual_posts(caption,post_url,created_at) VALUES(?,?,?)",
-            (caption, post_url, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO manual_posts(caption,post_url,product_id,created_at) VALUES(?,?,?,?)",
+            (caption, post_url, product_id, datetime.now(timezone.utc).isoformat()),
         )
         post_id = cursor.lastrowid
     log("manual_share_pack_created", f"Prepared manual post sharing pack #{post_id}.")
@@ -683,7 +693,7 @@ def manual_share_pack(post_id: int):
         destinations = conn.execute(
             "SELECT name,url,kind,score FROM prospects WHERE status IN ('review','approved') ORDER BY score DESC,id DESC LIMIT 12"
         ).fetchall()
-        product = conn.execute("SELECT product_id FROM products ORDER BY category,name LIMIT 1").fetchone()
+        product = conn.execute("SELECT product_id FROM products WHERE product_id=?", (post["product_id"],)).fetchone() if post["product_id"] else None
     if post is None:
         raise HTTPException(status_code=404, detail="Sharing pack not found.")
     esc = lambda value: html.escape(str(value or ""), quote=True)
