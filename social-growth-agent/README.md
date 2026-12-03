@@ -47,5 +47,11 @@ Copy `.env.example` to `.env`. The default read-only catalog URL points to the C
 ## Publishing handoff
 The agent does not implement a second Meta OAuth flow. It hands reviewed captions to Cart2Door's existing authenticated Content Studio. The existing dashboard/backend remain responsible for authentication, draft creation, media upload, approval, scheduling, and official Meta publishing. This avoids duplicate token storage. The handoff only pre-fills the dashboard; it does not upload media or publish automatically. For a manually supplied post, use **Manual Post Sharing Kit**, optionally select its related Cart2Door product, and open a prefilled Facebook/Instagram draft in the existing authenticated Content Studio. The kit also lists researched Groups/Pages so you can open each destination and share only where its rules allow.
 
-## Deployment
-This is a separate Python service and must run continuously on a persistent Python host for daily scheduling. If stopped, the job will not run. Configure `AUTOMATION_HOUR_PK` and `AUTOMATION_MINUTE_PK`. Static hosting cannot run this backend.
+## Cloud deployment (Render)
+The repository root contains `render.yaml`, which provisions this service as a persistent Render web service in Singapore. It uses the `social-growth-agent/` root directory, installs `requirements.txt`, binds to `0.0.0.0:$PORT`, and mounts a 1 GB persistent disk at `/var/data` for the SQLite database. The Blueprint selects Render's paid `0.5c-512mb` compute plan because free services cannot attach persistent disks. Review Render's current pricing before deploying.
+
+The cloud service is protected by HTTP Basic Authentication. Render generates `AGENT_PASSWORD`; the username is `cart2door-admin`. Retrieve the generated password from the service's Environment page in Render. `/health` is intentionally public for platform health checks; all dashboard and action routes require authentication. Do not remove this protection or expose the service without a password.
+
+Deploy from Render Dashboard → New → Blueprint, connect this GitHub repository, and select the branch containing `render.yaml`. After the service is created, use its `https://<service>.onrender.com` URL. The Cart2Door dashboard button defaults to `https://cart2door-social-growth-agent.onrender.com/`; if Render assigns a different hostname, set `NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL` in the Vercel frontend project and redeploy the frontend.
+
+The agent runs its daily Pakistan-time job while the paid service is running. Static hosting and free sleeping web services are not suitable for this scheduler or SQLite persistence. Configure `AUTOMATION_HOUR_PK` and `AUTOMATION_MINUTE_PK` to change the daily run time.
