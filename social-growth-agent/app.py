@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import html
 import json
 import os
@@ -50,7 +51,7 @@ async def protect_cloud_dashboard(request: Request, call_next):
     try:
         decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
         supplied_username, separator, supplied_password = decoded.partition(":")
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, binascii.Error):
         supplied_username, separator, supplied_password = "", "", ""
 
     valid_user = secrets.compare_digest(supplied_username, expected_username)
