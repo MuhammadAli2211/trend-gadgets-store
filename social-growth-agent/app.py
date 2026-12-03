@@ -88,12 +88,26 @@ def db():
                 io.BytesIO(snapshot),
                 metadata={"purpose": "Cart2Door Social Growth Agent SQLite snapshot"},
             )
+            state_collection = database["social_growth_agent_state"]
             old_file_id = state.get("file_id") if state else None
-            database["social_growth_agent_state"].update_one(
-                {"_id": "sqlite_snapshot"},
-                {"$set": {"file_id": new_file_id, "updated_at": datetime.now(timezone.utc)}},
-                upsert=True,
-            )
+            if state:
+                result = state_collection.update_one(
+                    {"_id": "sqlite_snapshot", "revision": state.get("revision", 0)},
+                    {"$set": {"file_id": new_file_id, "updated_at": datetime.now(timezone.utc)},
+                     "$inc": {"revision": 1}},
+                )
+                if result.matched_count != 1:
+                    bucket.delete(new_file_id)
+                    raise RuntimeError("MongoDB agent data changed concurrently; retry this action.")
+            else:
+                try:
+                    state_collection.insert_one({
+                        "_id": "sqlite_snapshot", "file_id": new_file_id,
+                        "revision": 1, "updated_at": datetime.now(timezone.utc),
+                    })
+                except Exception:
+                    bucket.delete(new_file_id)
+                    raise
             if old_file_id:
                 bucket.delete(old_file_id)
         finally:
