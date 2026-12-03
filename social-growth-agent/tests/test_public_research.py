@@ -30,12 +30,14 @@ class PublicProspectResearchTests(unittest.TestCase):
             {"name": "Invalid external", "url": "https://example.com/group", "notes": "not social"},
         ]
         result = app.discover_public_prospects(max_queries=1)
-        self.assertEqual(result["added"], 2)  # duplicate URLs across the group/page query are deduplicated
+        self.assertEqual(result["added"], 2)
         again = app.discover_public_prospects(max_queries=1)
         self.assertEqual(again["added"], 0)
         with app.db() as conn:
             rows = conn.execute("SELECT url,status FROM prospects").fetchall()
-        self.assertEqual(len(rows), 4)
+        # Two unique Facebook URLs are retained; duplicate search hits are ignored.
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["url"] for row in rows}), 2)
         self.assertTrue(all(row["status"] == "review" for row in rows))
         self.assertTrue(all("facebook.com" in row["url"] for row in rows))
 
