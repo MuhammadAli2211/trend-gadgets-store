@@ -10,7 +10,7 @@ A separate, opt-in growth workspace for Cart2Door. This folder does not modify t
 - Automatically queries public Bing RSS search results for product-related Facebook Groups, Facebook Pages and Instagram profiles, classifies destination URLs, deduplicates them, assigns a heuristic fit score, and saves candidates in a review queue. Search results are unverified and must be reviewed.
 - Scores manually added public group/Page opportunities using product relevance, Pakistan/local-shopping signals, and basic spam-signal penalties. Scores are heuristic, not verified audience metrics.
 - Stores the agent's SQLite-backed prospect/research log and review queue persistently in the existing MongoDB cluster using a dedicated GridFS bucket (it does not modify Cart2Door's existing collections). Local development can still use SQLite.
-- Runs daily at 09:00 Pakistan time (configurable) to sync products and prepare Facebook + Instagram caption handoffs.
+- Runs daily at 09:00 Pakistan time through Vercel Cron in production to sync products and prepare Facebook + Instagram caption handoffs.
 - Creates a deduplicated queue so each product/platform pair is prepared once per day.
 - Includes a **Run automation now** control and manual post sharing kit.
 - Provides a local audit log for sync and review actions.
@@ -39,7 +39,7 @@ copy .env.example .env
 uvicorn app:app --host 127.0.0.1 --port 8001
 ```
 
-Open http://127.0.0.1:8001, click **Test live API connection**, then **Sync products from Cart2Door**. Click **Find public groups & Pages automatically** to search indexed public web results for product-related destinations and add them to the review queue. The daily job syncs products and creates prefilled Facebook/Instagram Content Studio handoffs. You can also click **Run automation now**. Each caption page opens the existing authenticated Cart2Door Content Studio with product, platform, and caption prefilled. Sign in, review, add media if needed, and save through the existing Content API. It remains a draft until approved/published in Cart2Door; this agent never receives or stores Meta tokens. Set `WHATSAPP_NUMBER` in `.env` using country-code digits only (e.g. `923...`).
+Open http://127.0.0.1:8001, click **Test live API connection**, then **Sync products from Cart2Door**. Click **Find public groups & Pages automatically** to search indexed public web results for product-related destinations and add them to the review queue. In production, Vercel Cron syncs products and creates prefilled Facebook/Instagram Content Studio handoffs daily at 09:00 Pakistan time. Locally, click **Run automation now**. Each caption page opens the existing authenticated Cart2Door Content Studio with product, platform, and caption prefilled. Sign in, review, add media if needed, and save through the existing Content API. It remains a draft until approved/published in Cart2Door; this agent never receives or stores Meta tokens. Set `WHATSAPP_NUMBER` in `.env` using country-code digits only (e.g. `923...`).
 
 ## Configuration and security
 Copy `.env.example` to `.env`. The default read-only catalog URL points to the Cart2Door production API. Local development does not require a password. Production deployments use HTTP Basic Authentication and must keep the database URI and generated agent password private. Never commit real tokens or passwords.
@@ -47,20 +47,30 @@ Copy `.env.example` to `.env`. The default read-only catalog URL points to the C
 ## Publishing handoff
 The agent does not implement a second Meta OAuth flow. It hands reviewed captions to Cart2Door's existing authenticated Content Studio. The existing dashboard/backend remain responsible for authentication, draft creation, media upload, approval, scheduling, and official Meta publishing. This avoids duplicate token storage. The handoff only pre-fills the dashboard; it does not upload media or publish automatically. For a manually supplied post, use **Manual Post Sharing Kit**, optionally select its related Cart2Door product, and open a prefilled Facebook/Instagram draft in the existing authenticated Content Studio. The kit also lists researched Groups/Pages so you can open each destination and share only where its rules allow.
 
-## Free cloud deployment (Render + existing MongoDB + GitHub Actions)
+## Free cloud deployment (Vercel + existing MongoDB)
 
-The free Render service uses the existing Cart2Door MongoDB cluster for persistent agent data. It stores a dedicated database snapshot in a separate GridFS bucket inside the configured MongoDB database; existing Cart2Door collections are not modified. Render's free web service sleeps after inactivity, so the first visit can take time to wake. Free-tier limits can change.
+The agent can run as a separate Vercel project using Vercel's Python/FastAPI runtime. It is serverless: there is no always-running Python process. Agent state is persisted in the existing Cart2Door MongoDB database using a dedicated GridFS bucket and state collection; existing Cart2Door collections are not modified.
 
 ### One-time setup
 
-1. In Render, choose **New → Blueprint**, connect this GitHub repository, and deploy the `render.yaml` Blueprint.
-2. In the Render service's Environment settings, set `MONGODB_URI` to the same MongoDB connection URI already used by Cart2Door's backend. Set `MONGODB_DATABASE` to the existing Cart2Door database name (currently documented in the project as `test`). Do not paste the URI into GitHub, issues, or chat.
-3. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**. Add `SOCIAL_GROWTH_MONGODB_URI` with the same MongoDB URI. This lets the scheduled daily workflow use the same persistent MongoDB storage.
-4. Keep Render's generated `AGENT_PASSWORD`; the dashboard username is `cart2door-admin`. Retrieve the generated password from Render's Environment page.
-5. After the Render service is live, open its `https://<service-name>.onrender.com` address. If Render assigned a different name, set `NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL` in the Vercel frontend environment and redeploy.
+1. In Vercel, create a **separate project** from this same GitHub repository. Set **Root Directory** to `social-growth-agent` and keep the framework/runtime auto-detected as FastAPI/Python.
+2. Add these Environment Variables for Production (and Preview only if needed):
+   - `MONGODB_URI`: the same MongoDB connection URI already used by Cart2Door's backend. Never paste it into source code, GitHub files, or chat.
+   - `MONGODB_DATABASE`: `test` (the existing Cart2Door database).
+   - `AGENT_USERNAME`: `cart2door-admin`.
+   - `AGENT_PASSWORD`: create a strong, unique password.
+   - `CRON_SECRET`: create a separate long random secret for scheduled calls.
+   - `CART2DOOR_STORE_URL`: `https://trend-gadgets-storefront.vercel.app`.
+   - `WHATSAPP_NUMBER`: WhatsApp number in country-code digits only (optional).
+3. Deploy the project. Open the assigned Vercel URL; the dashboard uses HTTP Basic Authentication.
+4. In the Cart2Door frontend Vercel project, set `NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL` to this new agent URL only if you want the existing dashboard shortcut to open the hosted agent. Redeploy the frontend after changing it.
 
 ### Daily automation
 
-GitHub Actions runs product sync and prepares daily Facebook + Instagram handoffs at 09:00 Pakistan time (04:00 UTC). It uses the `SOCIAL_GROWTH_MONGODB_URI` secret to write to the same MongoDB-backed agent storage. Your PC does not need to be on.
+The included Vercel Cron calls `/cron/daily` at 04:00 UTC (09:00 Pakistan time). Vercel supplies the `CRON_SECRET` as a Bearer token. The route verifies it before syncing products and preparing one Facebook + Instagram handoff per product/day. The cron is configured once daily to fit Vercel Hobby scheduling limits. Your PC does not need to be on.
 
-All dashboard/action routes remain protected by HTTP Basic Authentication. `/health` is public only for the hosting provider's health check. Never publish the database URI or agent password in source code, screenshots, or chat.
+### Important limits
+
+Vercel Functions are request-driven and do not keep an always-on scheduler process alive. The previous in-process APScheduler was removed for this deployment. Dashboard requests and cron executions must finish within the plan's function duration limits; very large public research runs may need to be split into smaller batches. Vercel Cron does not guarantee an always-running worker and failed invocations may need to be retried by a later run or manually from the dashboard.
+
+All dashboard routes are protected by HTTP Basic Authentication when hosted on Vercel. Keep `MONGODB_URI`, `AGENT_PASSWORD`, and `CRON_SECRET` private. The public `/health` endpoint exposes only service health and synced product count.

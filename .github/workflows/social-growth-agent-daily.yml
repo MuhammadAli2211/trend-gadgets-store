@@ -1,9 +1,6 @@
-name: Social Growth Agent Daily Automation
+name: Social Growth Agent Manual Run
 
 on:
-  schedule:
-    # 09:00 Pakistan time (UTC+5). GitHub may start scheduled jobs a little late.
-    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:

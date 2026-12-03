@@ -14,7 +14,6 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -480,27 +479,54 @@ def run_daily_automation() -> dict:
     return {"synced_products": sync_result["synced"], "new_draft_handoffs": created, "run_date": today}
 
 
-scheduler = BackgroundScheduler(timezone=ZoneInfo("Asia/Karachi"))
+AGENT_USERNAME = os.getenv("AGENT_USERNAME", "cart2door-admin")
+AGENT_PASSWORD = os.getenv("AGENT_PASSWORD", "")
+CRON_SECRET = os.getenv("CRON_SECRET", "")
+
+
+@app.middleware("http")
+async def protect_hosted_dashboard(request: Request, call_next):
+    # Vercel Cron authenticates with its Bearer secret in the route itself.
+    if request.url.path in {"/health", "/cron/daily"}:
+        return await call_next(request)
+
+    if os.getenv("VERCEL") == "1":
+        if not AGENT_PASSWORD:
+            return PlainTextResponse("AGENT_PASSWORD is not configured.", status_code=503)
+        authorization = request.headers.get("authorization", "")
+        try:
+            scheme, encoded = authorization.split(" ", 1)
+            credentials = base64.b64decode(encoded, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError, binascii.Error):
+            scheme, credentials = "", ""
+        expected = f"{AGENT_USERNAME}:{AGENT_PASSWORD}"
+        if scheme.casefold() != "basic" or not secrets.compare_digest(credentials, expected):
+            return PlainTextResponse(
+                "Authentication required.",
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="Cart2Door Social Growth Agent"'},
+            )
+    return await call_next(request)
 
 
 @app.on_event("startup")
 def startup() -> None:
+    if os.getenv("VERCEL") == "1" and not MONGODB_URI:
+        raise RuntimeError("MONGODB_URI must be configured for Vercel deployment.")
     init_db()
-    if not scheduler.running:
-        scheduler.add_job(
-            run_daily_automation, trigger="cron",
-            hour=int(os.getenv("AUTOMATION_HOUR_PK", "9")),
-            minute=int(os.getenv("AUTOMATION_MINUTE_PK", "0")),
-            id="daily-product-content", replace_existing=True,
-            max_instances=1, coalesce=True,
-        )
-        scheduler.start()
 
 
-@app.on_event("shutdown")
-def shutdown() -> None:
-    if scheduler.running:
-        scheduler.shutdown(wait=False)
+@app.get("/cron/daily")
+def vercel_daily_cron(request: Request):
+    authorization = request.headers.get("authorization", "")
+    expected = f"Bearer {CRON_SECRET}" if CRON_SECRET else ""
+    if not expected or not secrets.compare_digest(authorization, expected):
+        raise HTTPException(status_code=401, detail="Unauthorized cron request.")
+    try:
+        return {"success": True, **run_daily_automation()}
+    except RuntimeError as exc:
+        log("daily_automation_failed", str(exc))
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/research/run")

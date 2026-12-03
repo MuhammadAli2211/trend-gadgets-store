@@ -1,9 +1,7 @@
 "use client";
 
 export default function SocialGrowthAgentPage() {
-  const agentUrl =
-    process.env.NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL ||
-    "https://cart2door-social-growth-agent.onrender.com/";
+  const agentUrl = (process.env.NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL || "").trim();
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
@@ -15,18 +13,25 @@ export default function SocialGrowthAgentPage() {
           Instagram profile research, and per-destination sharing links.
         </p>
         <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-          <strong>Cloud agent:</strong> This service runs online, independently of your computer. The free hosting tier may sleep
-          when idle, so the first visit can take a short time to wake it. Sign in with the
-          cloud-agent credentials configured in Render; no local Python server is required.
+          <strong>Cloud agent:</strong> Vercel-hosted service runs independently of your computer.
+          {agentUrl
+            ? " Sign in with the credentials configured in Vercel; no local Python server is required."
+            : " Deployment URL is not configured yet. Add NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL to the Cart2Door frontend Vercel project after deploying the agent."}
         </div>
-        <a
-          href={agentUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-5 inline-flex min-h-11 items-center justify-center rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
-        >
-          Open Social Growth Agent
-        </a>
+        {agentUrl ? (
+          <a
+            href={agentUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 inline-flex min-h-11 items-center justify-center rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            Open Social Growth Agent
+          </a>
+        ) : (
+          <p className="mt-5 text-sm font-medium text-amber-700">
+            Agent URL pending Vercel deployment.
+          </p>
+        )}
       </section>
 
       <section className="grid gap-4 md:grid-cols-2">
