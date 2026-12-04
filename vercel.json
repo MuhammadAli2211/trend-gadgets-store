@@ -1,0 +1,44 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "cart2door_api": {
+      "root": "backend/"
+    },
+    "social_growth_agent": {
+      "root": "social-growth-agent/",
+      "entrypoint": "app:app"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": {
+        "service": "cart2door_api"
+      }
+    },
+    {
+      "source": "/social-growth-agent",
+      "destination": {
+        "service": "social_growth_agent",
+        "path": "/"
+      }
+    },
+    {
+      "source": "/social-growth-agent/:path*",
+      "destination": {
+        "service": "social_growth_agent",
+        "path": "/:path*"
+      }
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/audience-growth",
+      "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/social-growth-agent/cron/daily",
+      "schedule": "0 4 * * *"
+    }
+  ]
+}
