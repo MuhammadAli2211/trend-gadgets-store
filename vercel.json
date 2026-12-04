@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "cart2door_api": {
+    "cartdoor_api": {
       "root": "backend/"
     },
     "social_growth_agent": {
@@ -13,7 +13,7 @@
     {
       "source": "/api/:path*",
       "destination": {
-        "service": "cart2door_api"
+        "service": "cartdoor_api"
       }
     },
     {
