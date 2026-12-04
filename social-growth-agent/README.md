@@ -47,30 +47,29 @@ Copy `.env.example` to `.env`. The default read-only catalog URL points to the C
 ## Publishing handoff
 The agent does not implement a second Meta OAuth flow. It hands reviewed captions to Cart2Door's existing authenticated Content Studio. The existing dashboard/backend remain responsible for authentication, draft creation, media upload, approval, scheduling, and official Meta publishing. This avoids duplicate token storage. The handoff only pre-fills the dashboard; it does not upload media or publish automatically. For a manually supplied post, use **Manual Post Sharing Kit**, optionally select its related Cart2Door product, and open a prefilled Facebook/Instagram draft in the existing authenticated Content Studio. The kit also lists researched Groups/Pages so you can open each destination and share only where its rules allow.
 
-## Free cloud deployment (Vercel + existing MongoDB)
+## Free cloud deployment (same Vercel project + existing MongoDB)
 
-The agent can run as a separate Vercel project using Vercel's Python/FastAPI runtime. It is serverless: there is no always-running Python process. Agent state is persisted in the existing Cart2Door MongoDB database using a dedicated GridFS bucket and state collection; existing Cart2Door collections are not modified.
+The agent and Cart2Door API are configured as two Vercel Services in the **same Vercel project and deployment**. The repository-root `vercel.json` routes `/api/*` to the existing Node.js API and `/social-growth-agent/*` to this Python/FastAPI app. No second Vercel project is required. Vercel Services are currently in Beta and listed as available on all plans.
 
-### One-time setup
+### One-time Vercel setup
 
-1. In Vercel, create a **separate project** from this same GitHub repository. Set **Root Directory** to `social-growth-agent` and keep the framework/runtime auto-detected as FastAPI/Python.
-2. Add these Environment Variables for Production (and Preview only if needed):
-   - `MONGODB_URI`: the same MongoDB connection URI already used by Cart2Door's backend. Never paste it into source code, GitHub files, or chat.
-   - `MONGODB_DATABASE`: `test` (the existing Cart2Door database).
+1. In the existing `trend-gadgets-api` Vercel project, set **Root Directory** to the repository root (`.`) and **Framework Preset** to **Services**. The root `vercel.json` then builds `backend/` and `social-growth-agent/` as separate services. Keep the existing API domain attached to this project.
+2. Keep the existing Cart2Door backend environment variables. The agent reads `MONGODB_URI` or the existing `MONGO_URI`; it uses database `test` by default. Add these agent variables to the same Vercel project if they are not already present:
+   - `MONGODB_DATABASE`: `test`.
    - `AGENT_USERNAME`: `cart2door-admin`.
-   - `AGENT_PASSWORD`: create a strong, unique password.
-   - `CRON_SECRET`: create a separate long random secret for scheduled calls.
+   - `AGENT_PASSWORD`: a strong, unique password.
+   - `CRON_SECRET`: a long random secret. If the existing API already has this variable, the same value can protect both daily cron routes.
    - `CART2DOOR_STORE_URL`: `https://trend-gadgets-storefront.vercel.app`.
    - `WHATSAPP_NUMBER`: WhatsApp number in country-code digits only (optional).
-3. Deploy the project. Open the assigned Vercel URL; the dashboard uses HTTP Basic Authentication.
-4. In the Cart2Door frontend Vercel project, set `NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL` to this new agent URL only if you want the existing dashboard shortcut to open the hosted agent. Redeploy the frontend after changing it.
+3. Deploy the existing project. The agent dashboard URL will be `https://trend-gadgets-api.vercel.app/social-growth-agent` (or the same path on the attached custom domain). The dashboard uses HTTP Basic Authentication.
+4. In the separate Cart2Door **frontend** Vercel project, set `NEXT_PUBLIC_SOCIAL_GROWTH_AGENT_URL` to `https://trend-gadgets-api.vercel.app/social-growth-agent`, then redeploy the frontend to enable its dashboard shortcut.
 
 ### Daily automation
 
-The included Vercel Cron calls `/cron/daily` at 04:00 UTC (09:00 Pakistan time). Vercel supplies the `CRON_SECRET` as a Bearer token. The route verifies it before syncing products and preparing one Facebook + Instagram handoff per product/day. The cron is configured once daily to fit Vercel Hobby scheduling limits. Your PC does not need to be on.
+The repository-root Vercel config schedules both the existing API audience-growth cron and the agent cron at 04:00 UTC (09:00 Pakistan time). The agent route is `/social-growth-agent/cron/daily`; Vercel supplies the `CRON_SECRET` Bearer token. The agent verifies it before syncing products and preparing one Facebook + Instagram handoff per product/day. The cron is configured once daily to fit Vercel Hobby scheduling limits. Your PC does not need to be on.
 
 ### Important limits
 
 Vercel Functions are request-driven and do not keep an always-on scheduler process alive. The previous in-process APScheduler was removed for this deployment. Dashboard requests and cron executions must finish within the plan's function duration limits; very large public research runs may need to be split into smaller batches. Vercel Cron does not guarantee an always-running worker and failed invocations may need to be retried by a later run or manually from the dashboard.
 
-All dashboard routes are protected by HTTP Basic Authentication when hosted on Vercel. Keep `MONGODB_URI`, `AGENT_PASSWORD`, and `CRON_SECRET` private. The public `/health` endpoint exposes only service health and synced product count.
+All dashboard routes are protected by HTTP Basic Authentication when hosted on Vercel. Keep `MONGODB_URI`/`MONGO_URI`, `AGENT_PASSWORD`, and `CRON_SECRET` private. The public `/health` endpoint exposes only service health and synced product count.
