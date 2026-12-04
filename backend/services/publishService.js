@@ -21,6 +21,17 @@ const {
 const { getProductVideoAsset } = require("../utils/productVideo");
 const { appendProductHashtags } = require("../utils/socialCaption");
 
+let publishingLedgerIndexesPromise;
+const ensurePublishingLedgerIndexes = () => {
+  if (!publishingLedgerIndexesPromise) {
+    publishingLedgerIndexesPromise = PublishingLedger.createIndexes().catch((error) => {
+      publishingLedgerIndexesPromise = null;
+      throw error;
+    });
+  }
+  return publishingLedgerIndexesPromise;
+};
+
 const META_GRAPH_VERSION =
   process.env.META_GRAPH_VERSION || "v24.0";
 
@@ -1571,6 +1582,8 @@ const calculateNextSchedule =
 
 const processSchedule =
   async (scheduleId) => {
+    // Fail closed: no automatic publish without the DB-level unique claim index.
+    await ensurePublishingLedgerIndexes();
     // ----------------------------------------------
     // LOCK
     // ----------------------------------------------
@@ -1843,6 +1856,44 @@ const processSchedule =
         // already been confirmed on a platform, do not publish it again even if
         // a duplicate schedule record or queue rebuild makes it due.
         let ledgerEntry = null;
+        const previouslyPublished = lockedSchedule.autoManaged
+          ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
+          : null;
+
+        // Backfill legacy success BEFORE claiming a new attempt. This is
+        // essential for existing products whose posts pre-date the ledger.
+        if (previouslyPublished && lockedSchedule.autoManaged) {
+          ledgerEntry = await PublishingLedger.findOneAndUpdate(
+            { contentId: content._id, platform },
+            { $set: {
+              key: content._id.toString() + ":" + platform,
+              contentId: content._id,
+              productId: content.product || null,
+              platform,
+              status: "confirmed",
+              postId: previouslyPublished.postId,
+              publishedUrl: previouslyPublished.publishedUrl || "",
+              startedAt: previouslyPublished.publishedAt,
+              confirmedAt: previouslyPublished.publishedAt,
+              lastError: "",
+            } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+          await savePlatformResult({
+            platform,
+            postId: previouslyPublished.postId,
+            publishedUrl: previouslyPublished.publishedUrl || "",
+            publishedAt: previouslyPublished.publishedAt,
+            attemptedAt: new Date(),
+            attempting: false,
+            deletedPreviousPost: false,
+            deleteMessage: "Legacy publishing history synchronized; duplicate publication prevented.",
+            success: true,
+            error: "",
+          });
+          continue;
+        }
+
         if (lockedSchedule.autoManaged) {
           const ledgerKey = content._id.toString() + ":" + platform;
           ledgerEntry = await PublishingLedger.findOne({ contentId: content._id, platform });
@@ -1858,28 +1909,28 @@ const processSchedule =
           try {
             ledgerEntry = await PublishingLedger.create({ key: ledgerKey, contentId: content._id, productId: content.product, platform, status: "publishing", startedAt: new Date() });
           } catch (claimError) {
-            if (claimError && claimError.code === 11000) { console.warn("Ledger claim already exists; skipped " + platform); continue; }
+            if (claimError?.code === 11000) {
+              const existingLedger = await PublishingLedger.findOne({ contentId: content._id, platform });
+              const confirmed = existingLedger?.status === "confirmed";
+              await savePlatformResult({
+                platform,
+                postId: existingLedger?.postId || "",
+                publishedUrl: existingLedger?.publishedUrl || "",
+                publishedAt: existingLedger?.confirmedAt || null,
+                attemptedAt: new Date(),
+                attempting: false,
+                deletedPreviousPost: false,
+                deleteMessage: confirmed
+                  ? "Another worker already confirmed this publication."
+                  : "Another worker owns this publishing claim; verify before retrying.",
+                success: confirmed,
+                manualRequired: !confirmed,
+                error: confirmed ? "" : "Concurrent publishing claim exists and is not confirmed.",
+              });
+              continue;
+            }
             throw claimError;
           }
-        }
-        const previouslyPublished = lockedSchedule.autoManaged
-          ? (content.publishedPosts || []).find((post) => post.platform === platform && post.postId && post.publishedAt)
-          : null;
-        if (previouslyPublished) {
-          console.warn("Duplicate automatic post prevented for content " + content._id + " on " + platform + ".");
-          await savePlatformResult({
-            platform,
-            postId: previouslyPublished.postId,
-            publishedUrl: previouslyPublished.publishedUrl || "",
-            publishedAt: previouslyPublished.publishedAt,
-            attemptedAt: new Date(),
-            attempting: false,
-            deletedPreviousPost: false,
-            deleteMessage: "Duplicate publication prevented; this content was already published on this platform.",
-            success: true,
-            error: "",
-          });
-          continue;
         }
 
         try {
@@ -1981,12 +2032,19 @@ const processSchedule =
           result.attempting = false;
           result.attemptedAt = new Date();
 
-          await savePlatformResult(result);
+          // Confirm the durable ledger before secondary schedule/content writes.
+          // A later local persistence error must never make an accepted Meta post retryable.
           if (ledgerEntry) {
-            await PublishingLedger.findByIdAndUpdate(ledgerEntry._id, {
-              $set: { status: "confirmed", postId: result.postId, publishedUrl: result.publishedUrl, confirmedAt: result.publishedAt, lastError: "" },
-            });
+            const confirmedLedger = await PublishingLedger.findByIdAndUpdate(
+              ledgerEntry._id,
+              { $set: { status: "confirmed", postId: result.postId, publishedUrl: result.publishedUrl, confirmedAt: result.publishedAt, lastError: "" } },
+              { new: true }
+            );
+            if (!confirmedLedger || confirmedLedger.status !== "confirmed") {
+              throw new Error("Meta accepted the post, but ledger confirmation could not be verified.");
+            }
           }
+          await savePlatformResult(result);
 
           content.status = "published";
           content.publishedPosts = Array.isArray(content.publishedPosts) ? content.publishedPosts : [];
@@ -2008,35 +2066,49 @@ const processSchedule =
             `${platform} publish failed:`,
             platformError.message
           );
+          let confirmedLedger = null;
           if (ledgerEntry) {
-            await PublishingLedger.findByIdAndUpdate(ledgerEntry._id, {
-              $set: { status: "uncertain", lastError: platformError.message || "Publish outcome was not confirmed." },
-            }).catch((ledgerSaveError) => console.error("Could not mark ledger attempt uncertain:", ledgerSaveError.message));
+            try {
+              confirmedLedger = await PublishingLedger.findById(ledgerEntry._id);
+              if (confirmedLedger?.status !== "confirmed") {
+                await PublishingLedger.findByIdAndUpdate(ledgerEntry._id, {
+                  $set: { status: "uncertain", lastError: platformError.message || "Publish outcome was not confirmed." },
+                });
+                confirmedLedger = null;
+              }
+            } catch (ledgerSaveError) {
+              console.error("Could not reconcile publishing ledger after error:", ledgerSaveError.message);
+            }
           }
 
-          await savePlatformResult({
-            platform,
-
-            postId: previousPostDeleted ? "" : previousPostId,
-
-            publishedUrl: "",
-
-            publishedAt: null,
-
-            attemptedAt: new Date(),
-
-            attempting: false,
-
-            deletedPreviousPost:
-              false,
-
-            deleteMessage: "",
-
-            success: false,
-
-            error:
-              platformError.message,
-          });
+          // Keep a confirmed Meta post successful even if a later local save failed.
+          if (confirmedLedger?.status === "confirmed") {
+            await savePlatformResult({
+              platform,
+              postId: confirmedLedger.postId || "",
+              publishedUrl: confirmedLedger.publishedUrl || "",
+              publishedAt: confirmedLedger.confirmedAt || new Date(),
+              attemptedAt: new Date(),
+              attempting: false,
+              deletedPreviousPost: previousPostDeleted,
+              deleteMessage: "Meta publication was confirmed; a later local save needs reconciliation.",
+              success: true,
+              error: "",
+            });
+          } else {
+            await savePlatformResult({
+              platform,
+              postId: previousPostDeleted ? "" : previousPostId,
+              publishedUrl: "",
+              publishedAt: null,
+              attemptedAt: new Date(),
+              attempting: false,
+              deletedPreviousPost: false,
+              deleteMessage: "",
+              success: false,
+              error: platformError.message,
+            });
+          }
         }
       }
 
